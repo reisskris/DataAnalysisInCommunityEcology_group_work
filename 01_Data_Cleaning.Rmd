@@ -658,9 +658,9 @@ p_location <- ggplot() +
   annotate("text", x = 82.4, y = 7.6,  label = "Sri Lanka", size = 3) +
   # seas
   annotate("text", x = 68.5, y = 14.0, label = "Arabian\nSea",
-           fontface = "italic", colour = "steelblue4", size = 3.2) +
+           fontface = "italic", colour = "grey40", size = 3.2) +
   annotate("text", x = 87.0, y = 14.0, label = "Bay of\nBengal",
-           fontface = "italic", colour = "steelblue4", size = 3.2) +
+           fontface = "italic", colour = "grey40", size = 3.2) +
   # study area
   annotate("rect", xmin = 73.8, xmax = 76.1, ymin = 13.1, ymax = 15.4,
            fill = NA, colour = "red", linewidth = 1) +
