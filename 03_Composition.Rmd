@@ -1,29 +1,29 @@
 ---
 title: "03_Composition"
 author: "Auli Zingel"
-date: "2026-11-17"
+date: "2026-11-30"
 output: html_document
 ---
 
-NB feel free to delete/change anything that is from ##2 (i just cheked if the loading worked). 
-Insturctions were: Community composition: Investigate patterns in taxonomic community composition and their relationships with relevant environmental, spatial, or temporal variables, following your ecological questions. <--- Delete this text later.
+# Q2. Community composition: what structures it more, climate or disturbance?
+
+## Research question and hypotheses
+
+The aim is to investigate whether climate or disturbance is more strongly associated with differences in woody plant community composition across the 96 macroplots in the central Western Ghats (Ramesh et al. 2010).
+
+The group-work plan identifies two hypotheses:
+
+1. Rainfall and dry-season length set the main floristic turnover from evergreen to deciduous forest.
+2. Disturbance shifts plots towards deciduous and non-endemic species.
+
+The analyses below test relationships between community composition, climate, forest type and disturbance. The second hypothesis is only partly testable with the analyses in this script: disturbance is tested against overall community composition, and its association with the deciduous forest groups is examined, but a specific shift towards non-endemic species is not directly tested.
+
+## 1. Load packages and data
 
 ```{r q2-packages, message=FALSE}
 library(dplyr)
 library(vegan)
-library(indicspecies)
 ```
-
-**Q2. Community composition: what structures it more, climate or disturbance?**
-
-Hypotheses:
-
-1. Rainfall and dry-season length set the main floristic turnover (evergreen → deciduous forest).
-2. Disturbance shifts plots toward deciduous and non-endemic species.
-
-## 1. Load clean data
-
-The raw files were checked and cleaned in `01_Data_Cleaning.Rmd`.
 
 ```{r q2-load-data}
 load("Data/clean/clean_data.RData", verbose = TRUE)
@@ -31,31 +31,538 @@ load("Data/clean/clean_data.RData", verbose = TRUE)
 # All tables have the plots in the same order
 stopifnot(identical(rownames(comm_macro), env$PlotID))
 ```
-## 2. Transforming the community data
 
-Abundances are skewed (few very common species, many rare ones), so we use a
-log(x+1) transformation, as in class.
+The community matrix contains the macroplot abundances of adult woody plants. The plot-order check confirms that the rows of the community matrix correspond to the same plots and order as the environmental data.
 
-```{r q2-transform}
-hist(comm_macro[comm_macro > 0])          # raw abundances
-hist(log1p(comm_macro[comm_macro > 0]))   # log(x+1)
+## 2. Prepare the community data
+
+```{r q2-prepare-community}
+# Use the macroplot community matrix, representing the adult woody plants.
+# Log transformation reduces the influence of very abundant species.
 
 comm_log <- log1p(comm_macro)
+
+# Calculate Bray-Curtis dissimilarity between plots
+bray_dist <- vegdist(comm_log, method = "bray")
+
+# Inspect the dissimilarity matrix
+summary(bray_dist)
 ```
 
-## 3. Community dissimilarity and clustering
+The Bray-Curtis dissimilarities range from **0.3015 to 1.0000**, with a median of **0.7774** and a mean of **0.7678**. This indicates generally high dissimilarity among plots, although the range also shows that some pairs of plots are more similar than others. Bray-Curtis is appropriate for abundance data because it compares shared abundances and does not treat joint absences as evidence of similarity.
 
-### 3.1 Bray-Curtis distance and hierarchical clustering
+## 3. Detrended Correspondence Analysis (DCA)
 
-Bray-Curtis is bounded between 0 and 1 and does not count shared absences as
-similarity, which suits species-rich data with many zeros.
+DCA was used to estimate the length of the main compositional gradient. This helps assess whether species turnover is sufficiently long for unimodal-response methods to be appropriate. The primary gradient-length check is run on the original abundance matrix. A second DCA on the log-transformed matrix is included as a sensitivity check, because the subsequent Bray-Curtis and NMDS analyses use the log-transformed data.
 
-```{r q2-cluster}
-vd <- vegdist(comm_log, "bray")
+```{r q2-dca}
+# Primary DCA on the original abundance data
+dca_raw <- decorana(comm_macro)
+dca_raw
 
-o.clu <- hclust(vd, method = "ward.D2")   # Ward: minimises variance within clusters
-plot(as.dendrogram(o.clu), leaflab = "none", main = "Ward clustering (Bray-Curtis)")
+# Sensitivity check on the log-transformed abundance data
+dca_log <- decorana(comm_log)
+dca_log
+
+# Plot the primary DCA
+plot(dca_raw, main = "DCA of woody plant communities")
 ```
-DCA for gradient length, which justifies RDA vs CCA for P4. NMDS (Bray–Curtis) with envfit/ordisurf (e.g. a rainfall surface).
-Cluster analysis (hclust, cutree) on Bray–Curtis or Hellinger distances; compare the clusters with ForestType and use envfit species vectors to see which species characterise them. 
-PERMANOVA (adonis2) by disturbance and forest type, with betadisper to check dispersion
+
+The first DCA axis has a gradient length of **7.7434 standard-deviation units** for the original abundance data. The corresponding gradient length for the log-transformed data is **5.8434**. Both values indicate a long compositional gradient and substantial floristic turnover among plots. The conclusion is therefore not dependent on whether the original or log-transformed abundances are used.
+
+A long DCA gradient supports the use of methods that allow unimodal species responses when relating composition to environmental gradients. However, DCA by itself does not identify which environmental variable causes the turnover; the relationships with rainfall, dry-season length, altitude, forest type and disturbance are examined separately below.
+
+## 4. Nonmetric Multidimensional Scaling (NMDS)
+
+NMDS was used to represent differences in woody plant community composition among plots. Bray-Curtis dissimilarity was used because the data consist of species abundances. The analysis uses three dimensions and a fixed random seed to make the result reproducible.
+
+```{r q2-nmds}
+set.seed(123)
+
+nmds <- metaMDS(
+  comm_log,
+  distance = "bray",
+  k = 3,
+  trymax = 100,
+  autotransform = FALSE
+)
+
+# Inspect the NMDS result and stress
+nmds
+nmds$stress
+
+# Check how well the ordination represents the original distances
+stressplot(nmds, bray_dist)
+
+# Plot the first two NMDS axes
+plot(
+  nmds$points[, 1:2],
+  pch = 19,
+  xlab = "NMDS1",
+  ylab = "NMDS2",
+  main = "NMDS of woody plant communities",
+  asp = 1
+)
+```
+
+The three-dimensional NMDS solution has a stress value of **0.0968**, indicating a good representation of the rank-order relationships in the Bray-Curtis dissimilarities. The ordination can therefore be interpreted with reasonable confidence. The figure displays only NMDS1 and NMDS2; the stress value refers to the full three-dimensional solution, not to the two-dimensional projection shown in the figure. The orientation of NMDS axes is arbitrary, so ecological interpretation is based on relative positions and fitted environmental relationships rather than on the sign of an axis alone.
+
+## 5. Environmental relationships: `envfit`
+
+Environmental variables were fitted to the NMDS to assess their associations with community composition. Continuous variables are fitted as vectors, while categorical variables are represented by group centroids. Each fit is an individual association with the ordination; the R-squared values are not independent estimates of the variation uniquely explained by each predictor.
+
+```{r q2-envfit}
+env_variables <- env[, c(
+  "Rain",
+  "DryMo",
+  "Alt",
+  "ForestType",
+  "Disturbance"
+)]
+
+set.seed(123)
+
+fit_env <- envfit(
+  nmds,
+  env_variables,
+  permutations = 999
+)
+
+# Inspect the fitted environmental variables
+fit_env
+```
+
+The environmental fits are all statistically significant with **p = 0.001**. Their individual R-squared values are:
+
+| Environmental variable | R-squared | p-value |
+|:--|--:|--:|
+| Rainfall (`Rain`) | 0.6931 | 0.001 |
+| Forest type (`ForestType`) | 0.6567 | 0.001 |
+| Disturbance (`Disturbance`) | 0.4509 | 0.001 |
+| Altitude (`Alt`) | 0.4283 | 0.001 |
+| Dry-season length (`DryMo`) | 0.3246 | 0.001 |
+
+Rainfall has the strongest individual fit to the NMDS configuration, followed by forest type. Disturbance is also significantly associated with community composition. These results support the view that both climatic conditions and disturbance are related to floristic turnover. However, because the predictors may be correlated, the `envfit` results alone cannot establish that rainfall has a stronger independent effect than disturbance.
+
+The combined plot of all variables can be difficult to read because the categorical forest-type variable contains many levels. The following plot therefore displays the continuous environmental variables separately, while the full `envfit` results above retain the categorical variables as well.
+
+```{r q2-envfit-climate-plot}
+set.seed(123)
+
+fit_env_climate <- envfit(
+  nmds,
+  env[, c("Rain", "DryMo", "Alt")],
+  permutations = 999
+)
+
+plot(
+  nmds,
+  type = "n",
+  main = "Continuous environmental relationships with community composition"
+)
+points(nmds, display = "sites", pch = 19, col = "grey50")
+plot(fit_env_climate, p.max = 0.05, col = "red")
+```
+
+## 6. Environmental surfaces: `ordisurf`
+
+`ordisurf` was used to display fitted environmental surfaces for rainfall and dry-season length across the NMDS configuration. The surfaces help visualise how these continuous variables change across the ordination. They are descriptive visualisations and should be interpreted alongside the permutation results from `envfit`.
+
+```{r q2-ordisurf-rain}
+plot(
+  nmds,
+  type = "n",
+  main = "Rainfall across the NMDS ordination"
+)
+
+points(nmds, display = "sites", pch = 19, col = "grey50")
+
+ordisurf(
+  nmds,
+  env$Rain,
+  add = TRUE,
+  col = "blue"
+)
+```
+
+```{r q2-ordisurf-drymo}
+plot(
+  nmds,
+  type = "n",
+  main = "Dry-season length across the NMDS ordination"
+)
+
+points(nmds, display = "sites", pch = 19, col = "grey50")
+
+ordisurf(
+  nmds,
+  env$DryMo,
+  add = TRUE,
+  col = "darkgreen"
+)
+```
+
+The fitted surfaces show that rainfall and dry-season length vary across the community ordination. Together with their significant `envfit` results, this is consistent with the first hypothesis that climatic gradients are associated with floristic turnover. These plots do not, on their own, separate the effects of climate from forest type or disturbance.
+
+## 7. Cluster analysis
+
+Hierarchical clustering was carried out using average linkage and the Bray-Curtis dissimilarity matrix. The dendrogram was cut into three clusters to allow comparison with the three broad forest groups (dry deciduous, moist deciduous and evergreen). The choice of three clusters is therefore an exploratory comparison choice, not a claim that three is the objectively optimal number of clusters.
+
+```{r q2-clustering}
+clustering <- hclust(
+  bray_dist,
+  method = "average"
+)
+
+plot(
+  clustering,
+  main = "Hierarchical clustering of woody plant communities",
+  xlab = "Plots",
+  sub = "",
+  cex = 0.6
+)
+
+clusters <- cutree(clustering, k = 3)
+
+# Number of plots in each cluster
+table(clusters)
+
+# Compare clusters with all ten forest types
+table(
+  Cluster = clusters,
+  ForestType = env$ForestType
+)
+
+# Compare clusters with the three broad forest groups
+table(
+  Cluster = clusters,
+  ForestGroup = env$ForestGroup
+)
+
+# Compare clusters with disturbance
+table(
+  Cluster = clusters,
+  Disturbance = env$Disturbance
+)
+```
+
+The three clusters contain **45, 44 and 7 plots**, respectively. Their composition is summarised below.
+
+| Cluster | Dry deciduous | Moist deciduous | Evergreen | Slightly disturbed | Moderately disturbed | Highly disturbed |
+|--:|--:|--:|--:|--:|--:|--:|
+| 1 | 0 | 0 | 45 | 34 | 3 | 8 |
+| 2 | 8 | 20 | 16 | 2 | 20 | 22 |
+| 3 | 0 | 0 | 7 | 6 | 0 | 1 |
+
+All 28 deciduous plots (8 dry deciduous and 20 moist deciduous) occur in Cluster 2, together with 16 evergreen plots. Clusters 1 and 3 contain only evergreen plots. The disturbance table shows a corresponding pattern: Cluster 1 is mostly slightly disturbed (34 of 45 plots), whereas Cluster 2 is mostly moderately or highly disturbed (42 of 44 plots). Cluster 3 is small and consists mainly of slightly disturbed plots (6 of 7).
+
+The comparison with the ten forest types shows that clusters do not simply reproduce each forest-type category. For example, all ATT and LTD plots fall in Cluster 2, most PDH plots fall in Cluster 1, and all PPH plots fall in Cluster 3. Other forest types, including KAN, DDD, PDH, DDD+P and DHP, are distributed across more than one cluster. This indicates that the clustering identifies broader similarities in community composition rather than a one-to-one separation of every forest type.
+
+The pattern is consistent with an association between disturbance and community composition, but it does not demonstrate that disturbance caused the differences. Forest type and disturbance are also strongly associated with one another in this dataset, which limits how independently their effects can be interpreted.
+
+```{r q2-cluster-nmds}
+plot(
+  nmds$points[, 1:2],
+  pch = c(1, 2, 3)[clusters],
+  col = c("black", "red", "darkgreen")[clusters],
+  xlab = "NMDS1",
+  ylab = "NMDS2",
+  main = "NMDS showing community clusters",
+  asp = 1
+)
+
+legend(
+  "topright",
+  legend = paste("Cluster", 1:3),
+  pch = c(1, 2, 3),
+  col = c("black", "red", "darkgreen")
+)
+```
+
+### Forest-type classification used in the analysis
+
+The ten forest-type codes refer to potential climax forest types in the study-material classification. The names below are reproduced as supplied.
+
+| Code | Potential climax forest type |
+|:--|:--|
+| ATT | *Anogeissus latifolia - Tectona grandis - Terminalia tomentosa* |
+| DDD | *Dipterocarpus indicus - Diospyros candolleana - Diospyros oocarpa* |
+| DDD+P | *Poecilonueron indicum* facies of *Dipterocarpus indicus - Diospyros candolleana - Diospyros oocarpa* |
+| DHP | *Dipterocarpus indicus - Humboldtia brunonis - Poeciloneuron indicum* |
+| DP | *Dipterocarpus indicus - Persea macrantha* |
+| KAN | *Diospyros* spp. - *Dysoxylum malabaricum - Persea macrantha* (kan forest) |
+| LTD | *Lagestroemia microcarpa - Tectona grandis - Dillenia pentagyna* |
+| MSA | *Memecylon umbellatum - Syzygium cumini - Actinodaphne angustifolia* |
+| PDH | *Persea macrantha - Diospyros* spp. - *Holigarna* spp. |
+| PPH | *Palaquium ellipticum - Poeciloneuron indicum - Hopea ponga* |
+
+## 8. Species vectors to characterise community composition
+
+Species abundances were fitted to the NMDS configuration using `envfit`. The resulting vectors identify species whose abundances are associated with directions in the ordination. The permutation p-values were adjusted using the Benjamini-Hochberg procedure to account for testing many species.
+
+```{r q2-species-vectors}
+set.seed(123)
+
+fit_species <- envfit(
+  nmds,
+  comm_log,
+  permutations = 999
+)
+
+# Extract species vector scores and permutation results
+species_results <- as.data.frame(
+  scores(fit_species, display = "vectors")
+)
+
+species_results$Species <- rownames(species_results)
+species_results$p_value <- fit_species$vectors$pvals
+species_results$r_squared <- fit_species$vectors$r
+
+# Adjust p-values across all species using Benjamini-Hochberg
+species_results$p_adjusted <- p.adjust(
+  species_results$p_value,
+  method = "BH"
+)
+
+# Match species codes to full names and families
+species_named <- species_results %>%
+  left_join(splist, by = c("Species" = "SpCode")) %>%
+  arrange(desc(r_squared))
+
+# Retain species significant after multiple-testing correction
+significant_species_adjusted <- species_named %>%
+  filter(p_adjusted < 0.05)
+
+# Number of species that remain significant after correction
+nrow(significant_species_adjusted)
+
+# Display the 15 strongest corrected species relationships
+species_top15 <- head(
+  significant_species_adjusted %>% arrange(desc(r_squared)) %>%
+    select(Species, Name, Family, r_squared, p_value, p_adjusted),
+  15
+)
+
+knitr::kable(
+  species_top15,
+  digits = 4,
+  caption = "Fifteen strongest species associations with the NMDS configuration after Benjamini-Hochberg correction"
+)
+```
+
+A total of **`r nrow(significant_species_adjusted)` species** remain significant after Benjamini-Hochberg correction out of **`r nrow(species_results)` species tested**. The strongest unadjusted fits include *Terminalia paniculata*, *Knema attenuata*, *Litsea floribunda*, *Nothopegia racemosa* and *Persea macrantha*. The corrected table above is used for inference; the unadjusted p-values should not be used alone to claim that individual species are significant.
+
+The species-vector R-squared values describe how strongly each species is associated with the displayed ordination scores. They are not percentages of the total variation in the original community matrix explained by each species. The vectors use the first two NMDS axes for the displayed two-dimensional species plot.
+
+```{r q2-species-vectors-plot}
+# Plot the 15 strongest species that remain significant after correction
+site_scores <- scores(nmds, display = "sites", choices = c(1, 2))
+vector_scores <- scores(fit_species, display = "vectors", choices = c(1, 2))
+
+species_to_plot <- species_top15$Species
+vector_scores_top <- vector_scores[species_to_plot, , drop = FALSE]
+
+# Scale arrows to fit the site-score plot
+arrow_scale <- 0.75 * max(abs(site_scores)) / max(abs(vector_scores_top))
+
+plot(
+  site_scores,
+  type = "n",
+  xlab = "NMDS1",
+  ylab = "NMDS2",
+  main = "Strongest corrected species vectors",
+  asp = 1
+)
+points(
+  site_scores,
+  pch = c(1, 2, 3)[clusters],
+  col = c("black", "red", "darkgreen")[clusters]
+)
+arrows(
+  0, 0,
+  vector_scores_top[, 1] * arrow_scale,
+  vector_scores_top[, 2] * arrow_scale,
+  length = 0.08,
+  col = "blue"
+)
+text(
+  vector_scores_top[, 1] * arrow_scale,
+  vector_scores_top[, 2] * arrow_scale,
+  labels = species_to_plot,
+  col = "blue",
+  pos = 3,
+  cex = 0.65
+)
+```
+
+The species vectors provide a way to characterise the compositional differences represented by the NMDS. They are associations with the ordination, not evidence that these species caused the separation among plots. Species-level interpretation should also consider the number of tests and the fact that the NMDS is a reduced representation of the full community data.
+
+## 9. PERMANOVA: testing forest type and disturbance
+
+PERMANOVA (`adonis2`) was used to test whether community composition differs among forest types and disturbance levels. The marginal tests (`by = "margin"`) assess each term while accounting for the other term in the model. The same plots and log-transformed Bray-Curtis community data are used for both forest-type classifications.
+
+### Ten-level forest type model
+
+```{r q2-permanova}
+keep <- complete.cases(
+  env[, c("ForestType", "Disturbance")]
+)
+
+comm_test <- comm_log[keep, , drop = FALSE]
+env_test <- droplevels(env[keep, , drop = FALSE])
+
+set.seed(123)
+
+permanova <- adonis2(
+  comm_test ~ ForestType + Disturbance,
+  data = env_test,
+  method = "bray",
+  permutations = 999,
+  by = "margin"
+)
+
+permanova
+```
+
+Both terms are statistically significant. Forest type has a marginal R-squared of **0.2620** (26.2%; *p* = 0.001), while disturbance has a marginal R-squared of **0.0890** (8.9%; *p* = 0.001). These results indicate that each factor is associated with community composition when the other is included in the model. The marginal R-squared values should not be interpreted as independent shares that necessarily sum to the total explained variation, because the predictors share information.
+
+### Three-level broad forest-group model
+
+A second model uses the three broader groups: dry deciduous, moist deciduous and evergreen. This provides a direct comparison with the broad forest transition described in the first hypothesis.
+
+```{r q2-permanova-forestgroup}
+# Inspect group sizes and the association between forest group and disturbance
+table(env$ForestGroup)
+table(env$ForestGroup, env$Disturbance)
+
+keep_group <- complete.cases(
+  env[, c("ForestGroup", "Disturbance")]
+)
+
+comm_group <- comm_log[keep_group, , drop = FALSE]
+env_group <- droplevels(env[keep_group, , drop = FALSE])
+
+set.seed(123)
+
+permanova_group <- adonis2(
+  comm_group ~ ForestGroup + Disturbance,
+  data = env_group,
+  method = "bray",
+  permutations = 999,
+  by = "margin"
+)
+
+permanova_group
+```
+
+The broad forest-group model also finds significant associations for both predictors. ForestGroup has a marginal R-squared of **0.0863** (8.6%; *p* = 0.001), while disturbance has a marginal R-squared of **0.0903** (9.0%; *p* = 0.001). Their marginal R-squared values are very similar in this model. This supports an association of both broad forest grouping and disturbance with community composition, but does not establish that either has a greater independent causal effect.
+
+The distribution of disturbance across forest groups is uneven: dry deciduous plots comprise 1 moderately and 7 highly disturbed plots; moist deciduous plots comprise 1 slightly, 13 moderately and 6 highly disturbed plots; evergreen plots comprise 41 slightly, 9 moderately and 18 highly disturbed plots. This overlap and imbalance make it difficult to separate the effects of forest group and disturbance.
+
+## 10. Check multivariate dispersion: `betadisper`
+
+`betadisper` tests whether groups differ in their multivariate dispersion, measured as distances to group centroids (Anderson 2006). This is important for interpreting PERMANOVA because a significant PERMANOVA can reflect differences in group location, differences in dispersion, or both.
+
+### Dispersion among the ten forest types
+
+```{r q2-betadisper-forest}
+forest_dispersion <- betadisper(
+  vegdist(comm_test, method = "bray"),
+  group = env_test$ForestType
+)
+
+permutest(
+  forest_dispersion,
+  permutations = 999
+)
+
+boxplot(
+  forest_dispersion,
+  main = "Community dispersion by forest type",
+  ylab = "Distance to group centroid"
+)
+```
+
+Dispersion differs significantly among the ten forest types (**F = 5.7078, p = 0.001**). Therefore, the significant ForestType PERMANOVA result cannot be attributed solely to differences in group centroids; unequal within-group dispersion may also contribute. The forest-type PERMANOVA result should consequently be interpreted with caution.
+
+### Dispersion among disturbance levels
+
+```{r q2-betadisper-disturbance}
+disturbance_dispersion <- betadisper(
+  vegdist(comm_test, method = "bray"),
+  group = env_test$Disturbance
+)
+
+permutest(
+  disturbance_dispersion,
+  permutations = 999
+)
+
+boxplot(
+  disturbance_dispersion,
+  main = "Community dispersion by disturbance",
+  ylab = "Distance to group centroid"
+)
+```
+
+There is no statistically significant evidence of different dispersion among disturbance levels (**F = 0.5779, p = 0.563**). This makes the significant disturbance PERMANOVA result less likely to be explained simply by differences in group spread. It is therefore reasonable to interpret the disturbance result as evidence of differences in community composition among disturbance levels, while remembering that the analysis is observational and does not demonstrate causation.
+
+### Dispersion among the three broad forest groups
+
+```{r q2-betadisper-forestgroup}
+forestgroup_dispersion <- betadisper(
+  vegdist(comm_group, method = "bray"),
+  group = env_group$ForestGroup
+)
+
+permutest(
+  forestgroup_dispersion,
+  permutations = 999
+)
+
+boxplot(
+  forestgroup_dispersion,
+  main = "Community dispersion by forest group",
+  ylab = "Distance to group centroid"
+)
+```
+
+Dispersion also differs significantly among the three broad forest groups (**F = 19.785, p = 0.001**). The boxplot shows greater dispersion in the evergreen group than in the two deciduous groups. As with the ten-level ForestType model, the significant ForestGroup PERMANOVA result may partly reflect differences in within-group spread and should not be interpreted as a pure difference in group centroids.
+
+## 11. Overall interpretation of P3 results
+
+The results indicate that **both climatic gradients and disturbance are associated with woody plant community composition** in the study plots.
+
+The first hypothesis receives support from several complementary results. DCA indicates a long floristic gradient, with first-axis lengths of 7.7434 for the original abundance matrix and 5.8434 for the log-transformed matrix. Rainfall has the strongest individual environmental fit to the NMDS configuration (R-squared = 0.6931, p = 0.001), and dry-season length is also significant (R-squared = 0.3246, p = 0.001). The broad forest groups and the cluster results are consistent with compositional turnover between deciduous and evergreen communities. However, these analyses do not isolate the independent causal contribution of rainfall or dry-season length.
+
+The second hypothesis receives partial support. Disturbance is significantly associated with community composition in both PERMANOVA models, and its dispersion test is not significant. The cluster results also show that the cluster containing all deciduous plots is predominantly moderately or highly disturbed. Nevertheless, forest type and disturbance are strongly associated in the dataset, so the cluster pattern cannot establish that disturbance shifts plots towards deciduous forest. The specific prediction concerning non-endemic species was not directly tested in this P3 analysis.
+
+The strongest overall conclusion is therefore that **rainfall is the strongest individual environmental correlate of the NMDS configuration, while disturbance also has a clear and statistically significant association with community composition**. The PERMANOVA results do not allow a simple ranking of climate against disturbance: forest-type effects are complicated by significant differences in dispersion, and the explanatory variables are not independent of one another.
+
+## 12. Limitations
+
+1. **Unequal sample sizes.** The broad forest groups contain 8 dry deciduous, 20 moist deciduous and 68 evergreen plots. The small dry-deciduous sample limits the strength of comparisons involving that group.
+
+2. **Confounding between forest type and disturbance.** Disturbance is not distributed evenly across forest groups. For example, 7 of the 8 dry-deciduous plots are highly disturbed, whereas 41 of the 68 evergreen plots are slightly disturbed. It is therefore difficult to separate their respective relationships with community composition.
+
+3. **Unequal multivariate dispersion.** `betadisper` is significant for both ForestType (p = 0.001) and ForestGroup (p = 0.001). Their significant PERMANOVA results may partly reflect differences in dispersion rather than only differences in group centroids. Dispersion does not differ significantly among disturbance levels (p = 0.563).
+
+4. **Correlated environmental predictors.** Rainfall, dry-season length, altitude and forest type are likely to covary across the study gradient. Individual `envfit` R-squared values describe separate associations and do not demonstrate independent explanatory effects.
+
+5. **Species multiple testing.** Many species were tested with `envfit`. Benjamini-Hochberg correction was therefore applied, and only the adjusted results are used for inferential species-level interpretation. Even these associations describe relationships with the ordination and do not demonstrate ecological mechanisms.
+
+6. **Exploratory cluster selection.** The dendrogram was divided into three clusters to compare with the three broad forest groups. This choice is useful for the planned comparison but was not established as the statistically optimal number of clusters. Cluster 3 contains only seven plots and should be interpreted cautiously.
+
+7. **Ordination display.** The NMDS was fitted in three dimensions, but most plots show only the first two axes. The two-dimensional figures are projections of the three-dimensional solution. Species vectors shown for the two-dimensional display refer to the first two NMDS axes.
+
+8. **Permutation structure and spatial dependence.** The PERMANOVA and dispersion tests used unrestricted permutations. If plots have spatial dependence or a sampling structure that restricts exchangeability, unrestricted permutations may not fully reflect the sampling design. This should be considered alongside the spatial analysis carried out for the wider project.
+
+9. **Non-endemism was not tested directly.** The group hypothesis predicts a shift towards non-endemic species under disturbance, but the P3 analyses test overall community composition rather than comparing endemic and non-endemic abundance or composition directly.
+
+## 13. References
+
+Anderson, M. J. 2006. Distance-based tests for homogeneity of multivariate dispersions. *Biometrics* 62:245-253. https://doi.org/10.1111/j.1541-0420.2005.00440.x
+
+Ramesh, B. R., M. H. Swaminath, S. V. Patil, Dasappa, R. Pélissier, P. D. Venugopal, S. Aravajy, C. Elouard, and S. Ramalingam. 2010. Forest stand structure and composition in 96 sites along environmental gradients in the central Western Ghats of India. *Ecology* 91(10):3118.
+
+
