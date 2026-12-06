@@ -1,0 +1,1964 @@
+---
+title: "Climate, disturbance and space shaping woody plant communities in the central Western Ghats, India"
+subtitle: "LTOM.01.002 Data Analysis in Community Ecology group work"
+author: "Group 2: Auli Zingel, Kristel Reiss, Viktoria Mikša and Max Horst Walther"
+date: "2026-12-10"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+---
+
+
+```{r setup, include = FALSE}
+# Hide package messages and warnings in the knitted document
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+```
+
+```{r}
+#Packages:
+library(kableExtra)
+library(dplyr)
+library(ggplot2)
+options(useFancyQuotes = FALSE)   # plain quotes in messages (avoids garbled characters on Windows)
+library(geodata) 
+library(ggnewscale)
+library(maps)
+library(grid)
+library(gridExtra)
+library(vegan)
+library(indicspecies)
+library(sp)
+library(DarkDiv)
+```
+## Import data
+```{r}
+#Creating a fuction to read in data
+#The data files are in ASCII text, tab delimited
+read_tab <- function(file) {
+  read.delim(file.path("Data", file), sep = "\t", header = TRUE,
+             stringsAsFactors = FALSE, check.names = FALSE,
+             na.strings = "NA", strip.white = TRUE)
+}
+#Using the function to import data
+macro_orig <- read_tab("Macroplot_data.txt")
+macro      <- read_tab("Macroplot_data_Rev.txt")
+micro      <- read_tab("Microplot_data.txt")
+sites      <- read_tab("Site_variables.txt")
+splist     <- read_tab("Species_list.txt")
+```
+
+# 1.Exploring and cleaning data
+Main responsibility: Kristel Reiss
+
+Exploring the data frames. Expected values come from the metadata
+
+## 1.1 Macroplot data
+```{r}
+# structural overview
+glimpse(macro_orig)
+```
+```{r}
+glimpse(macro)
+```
+Individual botanical identifications and girth data for 61965 individuals of 400 tree and liana species (including one unidentified category) with gbh ≥ 10 cm in 96 1-ha macroplots.
+
+Checking how macro tables differ
+```{r}
+identical(names(macro_orig), names(macro)) #are columns the same?
+all.equal(macro_orig, macro)               #short summary of differences
+```
+Result shows that both files have the same number of rows in the same order but 91 trees have a different species code.
+Looking into which SpCode was changed.
+```{r}
+changed <- which(macro_orig$SpCode != macro$SpCode) #which SpCode code from tables doesnt match
+
+#change results to df
+sp_changes <- data.frame(
+  PlotID   = macro$PlotID[changed],
+  SpCode_orig = macro_orig$SpCode[changed],
+  SpCode_rev  = macro$SpCode[changed]
+)
+
+#how many trees per "old -> new" pair, and in how many plots
+sp_changes %>%
+  count(SpCode_orig, SpCode_rev, name = "n_trees") %>%
+  arrange(desc(n_trees)) #sort to look at the biggest change
+
+sp_changes %>%
+  group_by(SpCode_orig, SpCode_rev) %>%
+  summarise(n_trees = n(), n_plots = n_distinct(PlotID),
+            plots = paste(unique(PlotID), collapse = ", "), .groups = "drop")
+```
+
+```{r}
+#Are the new codes in the species list?
+setdiff(unique(sp_changes$SpCode_rev), splist$SpCode)
+```
+Every corrected species code exists in Species_list.txt, so the revised file is consistent with the species list. 
+
+```{r}
+#Were the OLD codes perhaps not in the species list? (would explain the correction)
+setdiff(unique(sp_changes$SpCode_orig), splist$SpCode)
+
+#Are ALL species codes in the revised macroplot and microplot data in the list?
+setdiff(unique(macro$SpCode), splist$SpCode)
+setdiff(micro$SpCode, splist$SpCode)
+```
+The original file had 6 invalid codes: Artogoss, Ficudrpu, Ipomsp., Lantcaac, Lepideci and Neurmalb. None of them are in the species list.
+
+**We continue using the revised data ("Macroplot_data_Rev.txt").**
+
+### Totals, plots and most abundant species
+```{r}
+# Expected: 61965 individuals, 96 plots, 400 species (incl. unidentified)
+nrow(macro)
+n_distinct(macro$PlotID)
+n_distinct(macro$SpCode)
+```
+Metadata states that there are 400 species but we can only find 399. Looking at the original file and also checking if the unidentified category is in the macroplot data.
+```{r}
+#Checking if the species count was already 399 in the original metadata file
+n_distinct(macro_orig$SpCode)
+
+#Checking if the unidentified category in the macroplot data? (expected 59 individuals)
+sum(macro$SpCode == "UnID")
+sum(grepl("^un", macro$SpCode, ignore.case = TRUE))
+
+#How many macroplot species does the species list explain?
+length(intersect(unique(macro$SpCode), splist$SpCode))   # should equal 399
+
+# Species-list entries that occur only in the microplots, or nowhere
+micro_present <- micro$SpCode[rowSums(micro[, -1]) > 0]
+length(setdiff(splist$SpCode, macro$SpCode))                   # not in macroplots
+setdiff(splist$SpCode, union(macro$SpCode, micro_present))     # in neither layer
+```
+The revised macroplot file contains 61,965 individuals in 96 plots and 399 taxa (398 named taxa + the unidentified category, UnID, 59 individuals). The metadata states 400 taxa, but the original file also contains 399, so the difference is an error in the metadata, not in the data. The revision only corrected six misspelled species codes one for one (e.g. Ficudrpu → Ficudrup); no taxa were merged. All 446 entries of the species list occur in the data: 399 in the macroplots and 47 only in the microplots.
+
+```{r}
+#Do plot codes match the site table (both directions)?
+setdiff(unique(macro$PlotID), sites$PlotID)
+setdiff(sites$PlotID, unique(macro$PlotID))
+```
+we can see that every plot in the macroplot data exists in the site table.
+The second shows that Site_variables.txt has a row whose PlotID is an empty string "". Let’s look at that row before deciding what to do with it:
+
+```{r}
+#How many rows does the site table have? (expected 96)
+nrow(sites)
+
+#Which row(s) have an empty PlotID, and what do they contain?
+which(sites$PlotID == "" | is.na(sites$PlotID))
+sites[sites$PlotID == "" | is.na(sites$PlotID), ]
+
+sum(sites$PlotID != "")  #are there 96 real (non-empty) plot codes
+anyDuplicated(sites$PlotID[sites$PlotID != ""]) #are plot id-s unique
+```
+The site table has 98 rows. Rows 97 and 98 have no PlotID
+```{r}
+# Rows 97-98 of Site_variables.txt have no PlotID
+empty_rows <- sites$PlotID == "" | is.na(sites$PlotID)
+stopifnot(all(is.na(sites[empty_rows, ]) | sites[empty_rows, ] == ""))
+sites <- sites[!empty_rows, ] #removing empty rows
+
+nrow(sites)                                     # 96
+setdiff(sites$PlotID, unique(macro$PlotID))     # character(0)
+```
+```{r}
+# Expected: Termpani = 3811, Xylixylo = 3498, Oleadioi = 2311
+macro_sp_tot <- macro %>% count(SpCode, name = "n_ind", sort = TRUE)
+head(macro_sp_tot, 5)
+
+# Expected: 33 species with total abundance of 1
+sum(macro_sp_tot$n_ind == 1)
+
+# Unidentified individuals; metadata uses both "UnID" and "UniID" -> check both
+# Expected: 59 unidentified individuals
+macro_sp_tot %>% filter(grepl("^Un", SpCode))
+grep("^Un", splist$SpCode, value = TRUE)
+```
+```{r}
+# Is Oleadioi also 2366 in the original file?
+sum(macro_orig$SpCode == "Oleadioi")
+
+# Does any species have exactly 2311 individuals? (typo in the metadata?)
+macro_sp_tot %>% filter(n_ind == 2311)
+
+# In how many plots does Oleadioi occur?
+macro %>% filter(SpCode == "Oleadioi") %>% count(PlotID, sort = TRUE) %>% nrow()
+```
+The total of 61,965 individuals, the counts of the two most abundant species (Termpani 3811, Xylixylo 3498), the 33 singleton species and the 59 unidentified individuals all match the metadata. Olea dioica (Oleadioi) has 2366 individuals in both the original and the revised file, while the metadata reports 2311. No species has 2311 individuals. The difference (55) equals the number of plots in which O. dioica occurs, which suggests a counting error in the metadata rather than in the data. 
+
+The unidentified category is coded UnID in the data and in the species list, but UniID in the metadata’s variable definitions.
+
+#### Girth values
+The value 0 in TreeGirth2–TreeGirth5 means the stem does not exist.
+TreeGirth1 must be ≥ 10 cm, and extra stems are listed in decreasing order.
+```{r}
+girth_cols <- paste0("TreeGirth", 1:5)
+
+#Missing values per girth column (should be none)
+colSums(is.na(macro[girth_cols]))
+#No missing values
+```
+```{r}
+#Main stem below the 10 cm threshold (should be 0)
+sum(macro$TreeGirth1 < 10, na.rm = TRUE)
+#yes, it is 0
+```
+```{r}
+#Extra stems between 0 and 10 cm (should be 0)
+sapply(macro[girth_cols[-1]], function(x) sum(x > 0 & x < 10, na.rm = TRUE))
+#yes, it is 0
+```
+```{r}
+#Stems out of decreasing order (should be 0)
+sapply(2:5, function(i) {
+  sum(macro[[girth_cols[i]]] > macro[[girth_cols[i - 1]]], na.rm = TRUE)
+  #yes, it is 0
+})
+```
+```{r}
+#A stem recorded after a missing one, e.g. Girth3 > 0 while Girth2 = 0 (should be 0)
+sapply(3:5, function(i) {
+  sum(macro[[girth_cols[i]]] > 0 & macro[[girth_cols[i - 1]]] == 0, na.rm = TRUE)
+})
+#yes, it is 0
+```
+```{r}
+#Plausibility of the largest trees (girth in cm)
+summary(macro$TreeGirth1) #summary table with column min and max
+macro %>% arrange(desc(TreeGirth1)) %>% head(5) #looking at the max top5 values
+```
+All girth values follow the rules in the metadata: no missing values, all main stems ≥ 10 cm gbh, extra stems either 0 (no stem) or ≥ 10 cm and listed in decreasing order. 
+Girth ranges from 10 to 1048 cm (median 28 cm). 
+The largest trees, a Ficus virens with 3.3 m diameter (BSP36) and three Dysoxylum malabaricum of 2.4–2.7 m diameter (BSP104), are plausible for strangler figs and old-growth wet evergreen forest, so no girth values were changed.
+
+## 1.2 Microplot data
+```{r}
+glimpse(micro)
+```
+Dimensions match the metadata: 334 species (rows) and 97 columns (SpCode + 96 plots).
+
+```{r}
+setdiff(micro$SpCode, splist$SpCode)
+```
+Microplot data uses Lepideci and Neurmalb, but those are not in the species list.
+
+```{r}
+code_fix <- sp_changes %>% distinct(SpCode_orig, SpCode_rev)
+
+# Does the corrected name already exist in micro? (then the rows must be merged)
+micro %>% filter(SpCode %in% c(code_fix$SpCode_orig, code_fix$SpCode_rev)) %>%
+  select(SpCode)
+
+micro <- micro %>%
+  left_join(code_fix, by = c("SpCode" = "SpCode_orig")) %>%
+  mutate(SpCode = coalesce(SpCode_rev, SpCode)) %>%
+  select(-SpCode_rev) %>%
+  group_by(SpCode) %>%
+  summarise(across(everything(), sum), .groups = "drop") %>%
+  as.data.frame()
+
+# Checks after correction
+setdiff(micro$SpCode, splist$SpCode)   # should be character(0)
+dim(micro)                             # 334 x 97 if no rows were merged
+sum(micro[, -1])                       # still 14848
+```
+
+The 2011 revision corrected six misspelled species codes only in the macroplot file. Two of them (Lepideci, Neurmalb) also occur in the microplot file, which was not revised. They were corrected in code using the same mapping as in the revised macroplot file (Lepideci → Lepidefi, Neurmalb → Neurmala).
+
+Looking if the site columns match the PlotIDs of the site table (both directions)?
+```{r}
+micro_sites <- setdiff(names(micro), "SpCode")
+setdiff(micro_sites, sites$PlotID)
+setdiff(sites$PlotID, micro_sites)
+```
+Both lists are empty, so the 96 site columns in the microplot file match the 96 PlotIDs in the site table.
+
+```{r}
+# Duplicated species rows
+micro$SpCode[duplicated(micro$SpCode)]
+```
+List is empty so there are no duplicated species rows.
+```{r}
+# Abundances must be non-negative whole numbers without NA
+micro_mat <- as.matrix(micro[, micro_sites])
+sum(is.na(micro_mat))
+range(micro_mat, na.rm = TRUE)
+all(micro_mat == round(micro_mat), na.rm = TRUE)
+```
+The values are clean and there are no missing values. All are whole numbers, which are ranging from 0 to 224.
+```{r}
+# Expected: 14848 individuals in total
+sum(micro_mat)
+
+# Expected: Psynigr = 749, Aporlind = 624, Dichgelo = 609
+micro_sp_tot <- data.frame(SpCode = micro$SpCode, n_ind = rowSums(micro_mat)) %>%
+  arrange(desc(n_ind))
+head(micro_sp_tot, 5)
+```
+
+```{r}
+# Expected: 50 species with total abundance of 1
+sum(micro_sp_tot$n_ind == 1)
+
+# Species never recorded and plots with no regeneration
+sum(micro_sp_tot$n_ind == 0)
+colnames(micro_mat)[colSums(micro_mat) == 0]
+```
+## 1.3 Site data
+```{r}
+glimpse(sites)
+```
+
+```{r}
+# Expected: 96 unique plots
+nrow(sites)
+sites$PlotID[duplicated(sites$PlotID)]
+
+# Missing values per column (FlorIntegr is NA by design for deciduous types)
+colSums(is.na(sites))
+
+# Column sums given in the metadata vs. observed
+expected_sums <- c(LatDec = 1374.67111, LongDec = 7192.58583, Alt = 51683,
+                   CanoHt = 1786, CanoCov = 4335, Strata = 241, Rain = 301926,
+                   DryMo = 557, StrucIntegr = 181, FlorIntegr = 111)
+observed_sums <- sapply(names(expected_sums),
+                        function(v) sum(sites[[v]], na.rm = TRUE))
+data.frame(expected = expected_sums,
+           observed = round(observed_sums, 5),
+           difference = round(observed_sums - expected_sums, 5))
+```
+
+```{r}
+# Value ranges of the numeric variables
+summary(sites[, c("LatDec", "LongDec", "Alt", "CanoHt", "CanoCov",
+                  "Strata", "Rain", "DryMo")])
+
+# Coordinates outside the study area given in the metadata
+# (74°15'–75°40' E = 74.25–75.667; 13°30'–15°15' N = 13.5–15.25)
+sites %>%
+  filter(!between(LongDec, 74.25, 75.667) | !between(LatDec, 13.5, 15.25)) %>%
+  select(PlotID, ForestDiv, LatDec, LongDec)
+
+# Canopy cover must be 0–100 %
+sites %>% filter(CanoCov < 0 | CanoCov > 100) %>% select(PlotID, CanoCov)
+```
+
+```{r}
+# Categorical codes must match the codes defined in the metadata
+forest_codes <- c("ATT", "DDD", "DDD+P", "DHP", "DP", "KAN",
+                  "LTD", "MSA", "PDH", "PPH")
+soil_codes   <- c("S2", "S3", "S4", "S6", "S7", "S8", "S10", "S11", "S13")
+
+setdiff(unique(sites$ForestType), forest_codes)
+setdiff(unique(sites$Soil), soil_codes)
+setdiff(unique(sites$StrucIntegr), 1:3)
+setdiff(unique(na.omit(sites$FlorIntegr)), 1:3)
+
+table(sites$ForestType, useNA = "ifany")
+table(sites$Soil, useNA = "ifany")
+table(sites$ForestDiv, useNA = "ifany")
+
+# FlorIntegr should be NA exactly for the deciduous types ATT and LTD
+table(ForestType = sites$ForestType, FlorIntegr_NA = is.na(sites$FlorIntegr))
+```
+The site table contains 96 unique plots with valid codes for forest type, soil and integrity classes. The only missing values are in FlorIntegr (28 plots), which are exactly the deciduous types ATT (8) and LTD (20), for which floristic integrity is not defined. Value ranges are plausible (rainfall 776–8340 mm/yr, dry season 4–7 months, altitude 55–1060 m, canopy cover 0–80 %). 
+Some plots lie slightly outside the coordinate range given in the metadata (minimum 13.23° N and 74.15° E, maximum 75.82° E), but within the study districts. 
+The design is unbalanced: forest types range from 24 plots (PDH) to a single plot (DP), so rare types must be merged or excluded in group comparisons. 
+Dry-season length varies little (most plots 6 months), and several plots share identical interpolated rainfall values, which shows that some plots are spatially clustered.
+
+## 1.4 Species data
+```{r}
+glimpse(splist)
+```
+
+```{r}
+# Expected: 446 species (incl. unidentified category), codes unique
+nrow(splist)
+splist$SpCode[duplicated(splist$SpCode)] #no duplicates
+splist$Name[duplicated(splist$Name) & !is.na(splist$Name)] #no duplicates
+```
+```{r}
+# Is any old name (Synonym) also listed as a current species name?
+intersect(splist$Synonym, splist$Name)
+```
+```{r}
+table(splist$Habit, useNA = "ifany")
+table(splist$Pheno, useNA = "ifany")
+table(splist$WGEnd, useNA = "ifany")
+```
+Each trait column has exactly one NA. It should be the unidentified category UnID, which has no species information, as the metadata says. Confirming it in code:
+
+```{r}
+splist %>% filter(is.na(Habit) | is.na(Pheno) | is.na(WGEnd)) %>%   #filter those column where row in NA
+  select(SpCode, Name, Habit, Pheno, WGEnd)                         #show thise columns
+```
+
+```{r}
+#According to the metadata, a species code is the first 4 letters of the genus plus the first 4 letters of the species epithet
+#Looking at the codes that dont match the metadata description
+splist %>% 
+  filter(nchar(SpCode) != 8) %>%      #count the characters in each code and keep only codes that are not 8 characters long
+  select(SpCode, Name, Family, Habit) #show only these four columns,
+```
+
+We can see misspelled species name in the species list. Strynux has the name “Strychnos nuxNAvomica”. The real name is Strychnos nux-vomica. NA is where the hyphen should be.
+```{r}
+# The species name of Strynux contains "NA" instead of a "-"
+splist %>% filter(SpCode == "Strynux") %>% 
+  select(SpCode, Name)
+
+splist <- splist %>%
+  mutate(Name = sub("nuxNAvomica", "nux-vomica", Name, fixed = TRUE))
+
+splist %>% filter(SpCode == "Strynux") %>% select(SpCode, Name)   # Strychnos nux-vomica
+```
+
+## 1.5 Consistency between files
+```{r}
+# Species in the list that occur in neither layer (should be none)
+setdiff(splist$SpCode, union(macro$SpCode, micro$SpCode))
+
+# Number of species per layer and in total (uses the corrected micro table)
+micro_present <- micro$SpCode[rowSums(micro[, -1]) > 0]
+
+length(unique(macro$SpCode))                 # 399 macroplot taxa
+length(micro_present)                        # 334 microplot taxa
+length(setdiff(micro_present, macro$SpCode)) # 47 found only in microplots
+length(union(macro$SpCode, micro_present))   # 446 = species list
+```
+The floristic integrity class (FlorIntegr) is defined in the metadata from the share of individuals that belong to deciduous species: 1 = less than 33 %, 2 = 33–66 %, 3 = more than 66 %. 
+We recalculate it from the macroplot data to see whether the published classes are reproducible.
+```{r}
+flor_check <- macro %>%
+  left_join(splist %>% select(SpCode, Pheno), by = "SpCode") %>%
+  group_by(PlotID) %>%
+  summarise(pct_decid = 100 * mean(Pheno == "D", na.rm = TRUE), .groups = "drop") %>%
+  mutate(FlorIntegr_calc = cut(pct_decid, breaks = c(-Inf, 33, 66, Inf),
+                               labels = FALSE)) %>%
+  left_join(sites %>% select(PlotID, ForestType, FlorIntegr), by = "PlotID")
+
+table(published = flor_check$FlorIntegr,
+      calculated = flor_check$FlorIntegr_calc, useNA = "ifany")
+
+# Plots where the published and recalculated class differ
+flor_check %>%
+  filter(!is.na(FlorIntegr), FlorIntegr != FlorIntegr_calc) %>%
+  arrange(PlotID) #nothing differs - empty tibble
+```
+All species in the species list occur in at least one layer: 399 taxa in the macroplots and 47 only in the microplots (446 in total, after correcting the two misspelled microplot codes). The floristic integrity classes could be reproduced exactly from the share of deciduous individuals in the macroplot data: all 68 potentially evergreen plots received the published class, and all 28 deciduous plots (ATT, LTD) contained more than 66 % deciduous individuals, as stated in the metadata.
+
+
+**Conclusion**
+
+The data are internally consistent and of good quality. Totals, column sums and trait counts match the metadata, all girth values follow the measurement rules. We found three errors in the data files, which must be corrected in code before analysis, and several inconsistencies in the metadata text, which do not affect the data.
+
+| Problem | File | Correction |
+|---|---|---|
+| 1. Six misspelled species codes (e.g. Ficudrpu, Artogoss; 91 trees) | Macroplot_data.txt | Use the revised file Macroplot_data_Rev.txt |
+| 2. Two of these codes (Lepideci, Neurmalb) remain in the microplot file, which was never revised | Microplot_data.txt | Recode to Lepidefi and Neurmala using the same mapping as the revision |
+| 3. Two empty rows (97–98) at the end of the file | Site_variables.txt | Remove rows without PlotID |
+| 4. Species name "Strychnos nuxNAvomica" | Species_list.txt | Correct to "Strychnos nux-vomica" |
+
+
+**Inconsistencies in the metadata (documented, no change to the data):**
+
+- The macroplots contain 399 taxa (398 + unidentified), not 400 as stated in the metadata.
+- *Olea dioica* (Oleadioi) has 2366 individuals, not 2311. The difference (55) equals the number of plots where it occurs.
+- Several codes are spelled differently in the metadata than in the data: Psynigr (data: Psycnigr), Strobsp1 (Strosp1), Syzisp. (Syzysp.), Calasp (Calasp.) and UniID (UnID).
+- Microplots are described as "0.1 ha" but measure 10 × 10 m = 0.01 ha, so the pooled regeneration sample per plot covers 300 m².
+- Ten plots lie outside the coordinate range given in the metadata, though within the study districts.
+
+
+## 1.6 Clean data tables
+### 1.6.1 Site table
+
+```{r}
+env <- sites %>%
+  # numeric plot order: BSP1, BSP2, ... instead of BSP1, BSP10, BSP100
+  arrange(as.numeric(sub("BSP", "", PlotID))) %>%
+  mutate(
+    # forest types ordered from the driest to the wettest (median rainfall)
+    ForestType  = reorder(factor(ForestType), Rain, FUN = median),
+    # three groups with enough plots for group comparisons
+    ForestGroup = factor(case_when(ForestType == "ATT" ~ "Dry deciduous",
+                                   ForestType == "LTD" ~ "Moist deciduous",
+                                   TRUE                ~ "Evergreen"),
+                         levels = c("Dry deciduous", "Moist deciduous", "Evergreen")),
+    # disturbance as labelled factor; StrucIntegr stays numeric (1-3)
+    Disturbance = factor(StrucIntegr, levels = 1:3,
+                         labels = c("Slightly", "Moderately", "Highly")),
+    Soil        = factor(Soil, levels = soil_codes),
+    ForestDiv   = factor(ForestDiv),
+    FlorIntegr  = factor(FlorIntegr, levels = 1:3)   # NA for ATT and LTD by design
+  )
+rownames(env) <- env$PlotID
+
+# Checks
+str(env)
+head(env$PlotID)                          # BSP1, BSP2, BSP3, ...
+levels(env$ForestType)                    # dry -> wet
+table(env$ForestGroup)
+table(env$ForestType, env$Disturbance)    # plots per forest type and disturbance
+```
+### 1.6.2 Macroplot community table
+
+The unidentified individuals (UnID, 59 lianas) are removed, because they are not one taxon and would act as an artificial species. Genus-level taxa and morphospecies are kept as single taxa.
+
+```{r}
+#plots x species abundance table of trees >= 10 cm gbh
+macro_clean <- macro %>% filter(SpCode != "UnID")
+
+#table() counts trees per plot and species; plots in the same order as env
+comm_macro <- as.data.frame.matrix(
+  table(factor(macro_clean$PlotID, levels = env$PlotID), macro_clean$SpCode)
+)
+#Checks
+dim(comm_macro)                                 #96 plots x 398 taxa
+sum(comm_macro)                                 #61906 = 61965 - 59 UnID
+identical(rownames(comm_macro), env$PlotID)     #TRUE: same plot order as env
+
+comm_macro[1:5, 1:6]                            #look part of the table
+```
+
+### 1.6.3 Microplot community table
+
+The microplot file is stored as species x plots. It is transposed to plots x species, with plots in the same order as the site table. 
+Species codes were already corrected in section 1.2.
+
+```{r}
+#plots x species abundance table of the regeneration layer (gbh < 10 cm, height > 1 m, three 10 x 10 m microplots pooled per plot)
+
+micro_clean <- micro %>% filter(SpCode != "UnID")   #same rule as macroplots
+
+# select plot columns in env order, transpose, use species codes as column names
+comm_micro <- as.data.frame(t(as.matrix(micro_clean[, env$PlotID]))) #plot columns in the order of the site table.
+colnames(comm_micro) <- micro_clean$SpCode
+
+# Checks
+dim(comm_micro)                                 #96 plots x 334 taxa
+sum(comm_micro)                                 #14848
+identical(rownames(comm_micro), env$PlotID)     #TRUE: same plot order as env
+
+comm_micro[1:5, 1:6]                            #look part of the table
+```
+
+### 1.6.4 Save the clean data
+
+```{r save-clean-data}
+# All tables must have the same plots in the same order (stops with an error if not)
+stopifnot(identical(rownames(comm_macro), env$PlotID),
+          identical(rownames(comm_micro), env$PlotID))
+
+dir.create("Data/clean", showWarnings = FALSE)
+save(env, macro_clean, comm_macro, comm_micro, splist,
+     file = "Data/clean/clean_data.RData")
+```
+
+**Clean data for the group**, loaded with `load("Data/clean/clean_data.RData")`.
+All tables list the plots in the same order (BSP1, BSP2, …).
+
+```{r clean-data-table, echo = FALSE}
+clean_overview <- data.frame(
+  Object  = c("env", "macro_clean", "comm_macro", "comm_micro", "splist"),
+  Content = c("Site table: coordinates, climate, forest type (dry to wet), forest group, disturbance, soil",
+              "Tree list (gbh ≥ 10 cm) with stem girths (0 = no stem), unidentified lianas removed",
+              "Adult trees (gbh ≥ 10 cm): individuals per plot and species",
+              "Regeneration (gbh < 10 cm, height > 1 m): individuals per plot and species",
+              "Species list: name, family, habit, phenology, endemism"),
+  Size    = c(paste(nrow(env), "plots ×", ncol(env), "variables"),
+              paste(format(nrow(macro_clean), big.mark = ","), "trees ×", ncol(macro_clean), "columns"),
+              paste(nrow(comm_macro), "plots ×", ncol(comm_macro), "taxa"),
+              paste(nrow(comm_micro), "plots ×", ncol(comm_micro), "taxa"),
+              paste(nrow(splist), "taxa ×", ncol(splist), "columns"))
+)
+
+knitr::kable(clean_overview, col.names = c("Object", "Content", "Size")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                full_width = FALSE, position = "left") %>%
+  column_spec(1, bold = TRUE, monospace = TRUE)
+```
+
+
+# 2. Map of the sampling plots
+Main responsibility: Kristel Reiss
+
+## 2.1 Forest types
+
+Calculating the median rainfall depending on the forest type.
+```{r}
+#Forest type dataframe
+forest_names <- data.frame(
+  ForestType = c("ATT", "DDD", "DDD+P", "DHP", "DP", "KAN", "LTD", "MSA", "PDH", "PPH"),
+  Dominant_species = c(
+    "Anogeissus latifolia - Tectona grandis - Terminalia tomentosa",
+    "Dipterocarpus indicus - Diospyros candolleana - Diospyros oocarpa",
+    "Poeciloneuron indicum facies of DDD",
+    "Dipterocarpus indicus - Humboldtia brunonis - Poeciloneuron indicum",
+    "Dipterocarpus indicus - Persea macrantha",
+    "Diospyros spp. - Dysoxylum malabaricum - Persea macrantha (kan forest)",
+    "Lagerstroemia microcarpa - Tectona grandis - Dillenia pentagyna",
+    "Memecylon umbellatum - Syzygium cumini - Actinodaphne angustifolia",
+    "Persea macrantha - Diospyros spp. - Holigarna spp.",
+    "Palaquium ellipticum - Poeciloneuron indicum - Hopea ponga"
+  )
+)
+# Add number of plots and median rainfall, order from dry to wet
+forest_table <- data.frame(
+  ForestType = levels(env$ForestType),
+  n_plots    = as.numeric(table(env$ForestType)),
+  median_rain = as.numeric(tapply(env$Rain, env$ForestType, median))
+)
+forest_table <- merge(forest_table, forest_names, by = "ForestType")
+forest_table <- forest_table[order(forest_table$median_rain), ]
+
+knitr::kable(forest_table, row.names = FALSE,
+             col.names = c("Code", "Plots", "Median rainfall (mm/yr)", "Dominant species"))
+```
+
+## 2.2 Map of the plots
+
+```{r Elevation data}
+# Elevation of India, 30 arc-seconds (about 1 km); downloaded once into Data/gis
+dir.create("Data/gis", showWarnings = FALSE)
+elev_india <- geodata::elevation_30s(country = "IND", path = "Data/gis")
+
+# Cut to the extent of map B and convert to a table for ggplot
+elev_study <- terra::crop(elev_india, terra::ext(73.8, 76.1, 13.1, 15.4))
+elev_df <- as.data.frame(elev_study, xy = TRUE)
+names(elev_df) <- c("lon", "lat", "elevation")
+
+summary(elev_df$elevation)   # elevation range in the map area (m)
+```
+```{r Main map of sampleplot, fig.width = 7, fig.height = 6}
+world <- map_data("world")   #country outlines from the maps package as a table
+
+# Scale bar: 50 km in degrees of longitude at the middle latitude of the map
+km_per_degree <- 111.32 * cos(mean(c(13.1, 15.4)) * pi / 180)
+bar_length    <- 50 / km_per_degree   # about 0.46 degrees
+bar_x <- 73.90                        # left end of the scale bar
+bar_y <- 13.22                        # bottom of the scale bar
+arrow_x <- 76.00                      # position of the north arrow
+
+
+#using ggnewscale that allows a second fill scale for the points.
+p_main <- ggplot() +
+  #elevation background (sea has no values -> panel background shows through)
+  geom_raster(data = elev_df, aes(x = lon, y = lat, fill = elevation)) +
+  scale_fill_gradient(low = "tan", high = "#5C4033", name = "Elevation (m)") +
+  #plots: second fill scale, each point with its own black outline
+  new_scale_fill() +
+  geom_point(data = env, aes(x = LongDec, y = LatDec, fill = ForestType),
+             shape = 21, colour = "black", size = 4, stroke = 0.6) +
+  scale_fill_viridis_d(direction = -1, name = "Forest type\n(dry to wet)") +
+  annotate("text", x = 74.2, y = 14.0, label = "Arabian Sea",
+           fontface = "italic", colour = "grey40") +
+  #north arrow
+  annotate("segment", x = arrow_x, xend = arrow_x, y = 15.05, yend = 15.25,
+           arrow = arrow(length = unit(0.3, "cm"), type = "closed"), linewidth = 1) +
+  annotate("text", x = arrow_x, y = 15.31, label = "N", fontface = "bold", size = 5) +
+  #scale bar: black and white halves, 0-25-50 km
+  annotate("rect", xmin = bar_x, xmax = bar_x + bar_length / 2,
+           ymin = bar_y, ymax = bar_y + 0.03, fill = "black", colour = "black") +
+  annotate("rect", xmin = bar_x + bar_length / 2, xmax = bar_x + bar_length,
+           ymin = bar_y, ymax = bar_y + 0.03, fill = "white", colour = "black") +
+  annotate("text", x = c(bar_x, bar_x + bar_length / 2, bar_x + bar_length),
+           y = bar_y - 0.04, label = c("0", "25", "50 km"), size = 3.5) +
+  coord_quickmap(xlim = c(73.8, 76.1), ylim = c(13.1, 15.4), expand = FALSE) +
+  labs(title = "B) 96 forest plots in the central Western Ghats",
+       x = "Longitude (°E)", y = "Latitude (°N)") +
+  theme_bw() +
+  theme(panel.background = element_rect(fill = "#dbe9f6"),        #sea light blue
+        legend.key = element_rect(fill = "white", colour = NA))  #legend boxes white
+
+p_main
+```
+
+
+```{r Map of India, fig.width = 5, fig.height = 5}
+india <- world[world$region == "India", ]   # India outline only
+
+p_location <- ggplot() +
+  # neighbouring countries light, India darker
+  geom_polygon(data = world, aes(x = long, y = lat, group = group),
+               fill = "grey92", colour = "grey60") +
+  geom_polygon(data = india, aes(x = long, y = lat, group = group),
+               fill = "tan", colour = "grey40") +
+  # country names
+  annotate("text", x = 78.5, y = 22.5, label = "INDIA", fontface = "bold", size = 4.5) +
+  annotate("text", x = 68.2, y = 27.5, label = "Pakistan", size = 3) +
+  annotate("text", x = 84.0, y = 28.4, label = "Nepal", size = 3) +
+  annotate("text", x = 82.4, y = 7.6,  label = "Sri Lanka", size = 3) +
+  # seas
+  annotate("text", x = 68.5, y = 14.0, label = "Arabian\nSea",
+           fontface = "italic", colour = "grey40", size = 3.2) +
+  annotate("text", x = 87.0, y = 14.0, label = "Bay of\nBengal",
+           fontface = "italic", colour = "grey40", size = 3.2) +
+  # study area
+  annotate("rect", xmin = 73.8, xmax = 76.1, ymin = 13.1, ymax = 15.4,
+           fill = NA, colour = "red", linewidth = 1) +
+  coord_quickmap(xlim = c(66, 90), ylim = c(6, 30), expand = FALSE) +
+  labs(title = "A) Study area in India",
+       x = "Longitude (°E)", y = "Latitude (°N)") +
+  theme_bw() +
+  theme(panel.background = element_rect(fill = "#dbe9f6"))   # sea light blue, as in map B
+
+p_location
+```
+
+## 2.3 Maps together
+
+```{r sample-plot-map, fig.width = 12, fig.height = 6}
+map_all <- arrangeGrob(p_location, p_main, ncol = 2, widths = c(1, 2)) #putting location and map of India to one plot
+
+zoom_lines <- gList(
+  linesGrob(x = c(0.160, 0.429), y = c(0.446, 0.944), gp = gpar(col = "red", lwd = 2)),
+  linesGrob(x = c(0.160, 0.429), y = c(0.388, 0.076), gp = gpar(col = "red", lwd = 2))
+)
+
+map_zoom <- grobTree(map_all, zoom_lines)   # maps + lines as one figure
+
+grid.newpage()
+grid.draw(map_zoom)
+```
+Saving the map
+```{r map-save}
+#save for the presentation (same size as fig.width / fig.height above)
+#ggsave("figures/01_map_plots.png", map_zoom, width = 12, height = 6, dpi = 320)
+```
+
+# 3. Biodiversity
+Main responsibility: Max Horst Walther
+
+**Q1. Biodiversity: what drives woody plant diversity across the gradients?**
+
+The aim is to investigate which environmental factors are associated with woody plant diversity across the 96 macroplots in the central Western Ghats (Ramesh et al. 2010). The group-work plan identifies three hypotheses:
+
+1. Species richness and diversity increase with rainfall and decrease with a longer dry season.
+2. Disturbance lowers diversity and community completeness.
+3. Beta diversity differs between forest groups (dry deciduous, moist deciduous, evergreen).
+
+## 3.1. Load data
+
+Aim: load the cleaned data and check that the tables belong together. Why: the macroplot data (trees ≥ 10 cm gbh) has the most individuals per plot, so it is used as the community table for all biodiversity analyses.
+
+```{r}
+load("Data/clean/clean_data.RData", verbose = TRUE)
+
+# All tables have the plots in the same order
+stopifnot(identical(rownames(comm_macro), env$PlotID))
+
+dim(comm_macro)                    # plots x taxa
+sum(rowSums(comm_macro) == 0)      # plots without any tree (should be 0)
+```
+
+The community matrix contains `r nrow(comm_macro)` plots and `r ncol(comm_macro)` taxa. The plot-order check confirms that the rows of the community matrix and the environmental table refer to the same plots, and there are no plots without trees.
+
+## 3.2. Hypothesis 1: rainfall and dry-season length
+
+Aim: test whether diversity increases with rainfall and decreases with a longer dry season. Why: rainfall and dry-season length are the main climatic gradients of the study area, and they are available for all plots.
+
+### 3.2.1 Predictors
+
+```{r}
+rain <- env$Rain    # rainfall
+dry  <- env$DryMo   # length of the dry season (months)
+
+cor(rain, dry)      # are the two predictors correlated?
+plot(rain, dry, xlab = "Rainfall", ylab = "Dry season (months)")
+```
+
+Rainfall and dry-season length are only moderately negatively correlated (r = `r round(cor(rain, dry), 2)`), so both predictors can be used together in one model. Plots with more rain tend to have a somewhat shorter dry season.
+
+### 3.2.2 Diversity measures
+
+```{r}
+richness   <- rowSums(comm_macro > 0)               # species richness per plot
+shannon    <- diversity(comm_macro, "shannon")      # Shannon diversity
+invsimpson <- diversity(comm_macro, "invsimpson")   # inverse Simpson diversity
+
+# The number of trees differs between plots, so richness is also rarefied
+summary(rowSums(comm_macro))
+rich.rare <- rarefy(comm_macro, sample = min(rowSums(comm_macro)))   # expected richness for the smallest number of individuals
+
+responses <- data.frame(richness, rich.rare, shannon, invsimpson)    # all diversity measures in one table
+```
+
+The number of trees per plot ranges from `r min(rowSums(comm_macro))` to `r max(rowSums(comm_macro))`. Observed richness depends on the number of sampled individuals, so richness was also rarefied to the smallest number of individuals (`r min(rowSums(comm_macro))` trees). This shows whether a rainfall effect remains when sampling effort is the same.
+
+### 3.2.3 Choice of correlation method
+
+```{r}
+# Shapiro-Wilk test: p < 0.05 means a significant deviation from normality
+round(sapply(cbind(responses, rain, dry), function(x) shapiro.test(x)$p.value), 4)
+```
+
+Rainfall, dry-season length, richness, Shannon diversity and inverse Simpson diversity deviate significantly from a normal distribution. Only rarefied richness does not. Spearman rank correlation was therefore used for all diversity measures.
+
+### 3.2.4 Correlations with rainfall and dry-season length
+
+```{r}
+res <- t(sapply(responses, function(y) {
+  a <- cor.test(y, rain, method = "spearman", exact = FALSE)   # Spearman correlation with rainfall
+  b <- cor.test(y, dry,  method = "spearman", exact = FALSE)   # Spearman correlation with the dry season
+  c(rho.rain = unname(a$estimate), p.rain = a$p.value,
+    rho.dry = unname(b$estimate), p.dry = b$p.value)
+}))
+round(res, 3)
+```
+
+All four diversity measures increase significantly with rainfall (rho = `r round(min(res[, "rho.rain"]), 2)` to `r round(max(res[, "rho.rain"]), 2)`, all p < 0.001). The correlation is strongest for species richness (rho = `r round(res["richness", "rho.rain"], 2)`). The relationship also holds for rarefied richness (rho = `r round(res["rich.rare", "rho.rain"], 2)`), so it is not only a sampling effect of more trees in wetter plots. None of the diversity measures is significantly related to the length of the dry season (rho = `r round(min(res[, "rho.dry"]), 2)` to `r round(max(res[, "rho.dry"]), 2)`, p = `r round(min(res[, "p.dry"]), 2)` to `r round(max(res[, "p.dry"]), 2)`).
+
+### 3.2.5 Linear model
+
+```{r}
+model <- lm(richness ~ rain + dry)    # richness explained by rainfall and dry-season length
+summary(model)
+
+shapiro.test(resid(model))            # residuals should be normally distributed
+plot(fitted(model), resid(model), xlab = "Predicted richness", ylab = "Residuals")
+abline(h = 0, lty = 2, col = "red")
+```
+
+In the linear model, species richness increases significantly with rainfall (estimate = `r round(coef(model)["rain"], 4)` species per mm of rainfall, p < 0.001). The dry season has no significant effect when rainfall is accounted for (estimate = `r round(coef(model)["dry"], 2)`, p = `r round(summary(model)$coefficients["dry", "Pr(>|t|)"], 3)`). The model explains `r round(summary(model)$adj.r.squared * 100)`% of the variation in richness (adjusted R-squared). The residuals show no clear pattern, but they deviate from a normal distribution (Shapiro-Wilk p = `r signif(shapiro.test(resid(model))$p.value, 2)`), so the p-values of the model are approximate. The Spearman correlations, which do not require normality, give the same result.
+
+```{r, fig.width=10, fig.height=4}
+par(mfrow = c(1, 2))
+plot(rain, richness, xlab = "Rainfall", ylab = "Species richness")
+abline(lm(richness ~ rain), col = "darkred", lty = 2, lwd = 2)
+plot(dry, richness, xlab = "Dry season (months)", ylab = "Species richness")
+abline(lm(richness ~ dry), col = "darkred", lty = 2, lwd = 2)
+par(mfrow = c(1, 1))
+```
+
+Species richness increases clearly with rainfall, whereas the fitted line against the length of the dry season is flat and the points are widely scattered.
+
+## 3.3. Hypothesis 2: disturbance, diversity and community completeness
+
+Aim: test whether disturbance lowers diversity and community completeness. Why: disturbance can remove species and shift the community, and dark diversity allows to express how much of the local species pool is actually present.
+
+### 3.3.1 Community completeness
+
+```{r}
+str(env$Disturbance)                        # disturbance is a factor
+table(env$Disturbance, useNA = "ifany")     # number of plots per disturbance level
+
+# Dark diversity: absent species that could occur in the plot (probability > 0.7, as in the course)
+dark         <- DarkDiv(comm_macro)$Dark
+dark.div     <- rowSums(dark > 0.7, na.rm = TRUE)
+species.pool <- richness + dark.div                  # species pool = observed richness + dark diversity
+completeness <- richness / species.pool * 100        # share of the species pool that is present (%)
+summary(completeness)
+
+responses2 <- data.frame(richness, rich.rare, shannon, invsimpson, completeness)
+```
+
+The disturbance levels contain `r paste(table(env$Disturbance), collapse = ", ")` plots (`r paste(levels(as.factor(env$Disturbance)), collapse = ", ")`). Community completeness is the share of the local species pool that is present in a plot. It ranges from `r round(min(completeness))`% to `r round(max(completeness))`% (median `r round(median(completeness))`%). Absent species were counted as dark diversity when their probability of belonging to the pool was above 0.7. This threshold is a choice, and completeness depends on it.
+
+### 3.3.2 Diversity and completeness along the disturbance gradient
+
+```{r, fig.width=11, fig.height=4}
+disturb <- as.factor(env$Disturbance)
+
+par(mfrow = c(1, 3))
+boxplot(richness ~ disturb, col = 2:4, xlab = "Disturbance", ylab = "Species richness")
+boxplot(shannon ~ disturb, col = 2:4, xlab = "Disturbance", ylab = "Shannon diversity")
+boxplot(completeness ~ disturb, col = 2:4, xlab = "Disturbance", ylab = "Community completeness (%)")
+par(mfrow = c(1, 1))
+
+# Kruskal-Wallis test per response (non-parametric alternative, as in the course)
+round(sapply(responses2, function(y) kruskal.test(y ~ disturb)$p.value), 4)
+```
+
+The boxplots compare richness, Shannon diversity and community completeness among the three disturbance levels.
+Richness, rarefied richness, Shannon and inverse Simpson diversity differ significantly among the disturbance levels (Kruskal-Wallis, all p < 0.001). The boxplots show that the difference is not a steady decrease. Slightly disturbed plots have the highest richness and Shannon diversity, moderately disturbed plots the lowest, and highly disturbed plots lie in between. Community completeness does not differ among the disturbance levels (p = `r round(kruskal.test(completeness ~ disturb)$p.value, 3)`). The Kruskal-Wallis test was used because the diversity measures deviate from normality (see 3.2). It does not take rainfall into account, which is tested below.
+
+### 3.3.3 Disturbance and rainfall
+
+```{r}
+tapply(rain, env$Disturbance, mean)   # mean rainfall per disturbance level
+
+# Richness explained by rainfall and disturbance (disturbance as a factor, slightly disturbed = reference level)
+model.d <- lm(richness ~ rain + disturb)
+summary(model.d)
+anova(model.d)                                   # disturbance tested after rainfall
+cf  <- summary(model.d)$coefficients             # estimates and p-values
+p.d <- anova(model.d)["disturb", "Pr(>F)"]       # overall effect of disturbance
+```
+
+The slightly disturbed plots receive much more rain (mean `r round(mean(rain[disturb == "Slightly"]))` mm) than the moderately and highly disturbed plots (`r round(mean(rain[disturb == "Moderately"]))` and `r round(mean(rain[disturb == "Highly"]))` mm), so disturbance and rainfall are partly confounded. A linear model with both predictors was therefore fitted, with disturbance as a factor because richness does not decrease steadily across the levels. Disturbance remains significant after rainfall is accounted for (p < 0.001). Compared with slightly disturbed plots, moderately disturbed plots have `r round(cf["disturbModerately", "Estimate"], 1)` species (p < 0.001) and highly disturbed plots `r round(cf["disturbHighly", "Estimate"], 1)` species (p < 0.001). The model explains `r round(100 * summary(model.d)$adj.r.squared)`% of the variation (adjusted R-squared), compared with 34% for rainfall and dry-season length alone.
+
+## 3.4. Hypothesis 3: beta diversity among forest groups
+
+Aim: test whether beta diversity differs between the dry deciduous, moist deciduous and evergreen forest groups. Why: beta diversity describes how strongly the plots of a group differ in species composition. The groups have very different numbers of plots, so differences are tested with a permutation test and checked with equal sampling effort.
+
+### 3.4.1 Alpha, beta and gamma diversity per group
+
+```{r}
+grp <- as.factor(env$ForestGroup)
+table(grp)                     # number of plots per forest group
+pa <- comm_macro > 0           # presence/absence table
+
+# Alpha (mean richness per plot), gamma (total richness of the group) and beta diversity (multiplicative and additive)
+beta.fun <- function(x) {
+  gamma <- sum(colSums(x) > 0)
+  alpha <- mean(rowSums(x))
+  c(gamma = gamma, alpha = alpha, beta.mult = gamma / alpha, beta.add = gamma - alpha)
+}
+beta.obs <- t(sapply(levels(grp), function(g) beta.fun(pa[grp == g, , drop = FALSE])))
+round(beta.obs, 2)
+```
+
+The forest groups contain `r paste(table(grp), collapse = ", ")` plots (`r paste(levels(grp), collapse = ", ")`). Multiplicative beta diversity (gamma divided by mean alpha) is `r paste(round(beta.obs[, "beta.mult"], 2), collapse = ", ")`, respectively.
+
+### 3.4.2 Permutation test
+
+```{r}
+set.seed(123)
+
+# Observed difference between the highest and the lowest multiplicative beta diversity
+obs.stat <- diff(range(beta.obs[, "beta.mult"]))
+
+# Same difference when the group labels are shuffled (group sizes stay the same)
+rand.stat <- replicate(999, {
+  g.rand <- sample(grp)
+  b <- sapply(levels(grp), function(g) beta.fun(pa[g.rand == g, , drop = FALSE])[["beta.mult"]])
+  diff(range(b))
+})
+
+p.perm <- (sum(rand.stat >= obs.stat) + 1) / (999 + 1)   # permutation p-value
+p.perm
+
+hist(rand.stat, xlim = range(rand.stat, obs.stat), main = "", xlab = "Random difference in beta diversity")
+abline(v = obs.stat, col = "red", lwd = 3)
+```
+
+The observed difference in multiplicative beta diversity among the groups is `r round(obs.stat, 2)`. The permutation test with shuffled group labels gives p = `r round(p.perm, 3)`. The red line in the figure shows the observed difference compared with the random differences.
+
+### 3.4.3 Equal sampling effort and species accumulation
+
+```{r}
+# Beta diversity of random subsamples with the same number of plots in every group
+n.min <- min(table(grp))
+set.seed(123)
+beta.sub <- sapply(levels(grp), function(g) {
+  idx <- which(grp == g)
+  mean(replicate(999, beta.fun(pa[sample(idx, n.min), , drop = FALSE])[["beta.mult"]]))
+})
+round(beta.sub, 2)
+
+# Species accumulation curves per forest group (same colours as in sections 4 and 5)
+group_cols <- c("orange", "lightgreen", "darkgreen")   # dry, moist deciduous, evergreen
+plot(NA, xlim = c(1, max(table(grp))), ylim = c(0, ncol(comm_macro)),
+     xlab = "Number of plots", ylab = "Expected species richness",
+     cex.lab = 1.3, cex.axis = 1.2)
+for (i in 1:nlevels(grp)) {
+  sa <- specaccum(comm_macro[grp == levels(grp)[i], ])
+  lines(sa$sites, sa$richness, col = group_cols[i], lwd = 3)
+}
+legend("bottomright", legend = levels(grp), col = group_cols, lwd = 3,
+       bty = "n", cex = 1.2)
+```
+
+The observed difference in multiplicative beta diversity is not significant (p = `r p.perm`): random groups of the same sizes produce differences that are as large or larger. Gamma diversity increases with the number of plots, so the evergreen group (68 plots) has a higher beta diversity partly because it is larger. The comparison was therefore repeated with the same number of plots per group (`r n.min` plots, mean of 999 random subsamples). Multiplicative beta diversity is then `r paste(round(beta.sub, 2), collapse = ", ")` (dry deciduous, moist deciduous, evergreen). The order stays the same, but the range shrinks from `r round(obs.stat, 2)` to `r round(diff(range(beta.sub)), 2)`. The dry-deciduous value does not change, because all 8 plots are used in every subsample. The species accumulation curves show that the evergreen group gains new species much faster and does not level off, whereas the two deciduous groups have similar, flatter curves.
+
+
+## 3.5. Overall interpretation of Q1 results
+
+Woody plant diversity is associated mainly with rainfall and, secondly, with disturbance. Diversity is highest in the wet, slightly disturbed evergreen plots.
+
+**H1 partly supported.** All four diversity measures increase with rainfall (Spearman rho = `r round(min(res[, "rho.rain"]), 2)` to `r round(max(res[, "rho.rain"]), 2)`, all p < 0.001). The relationship also holds for rarefied richness (rho = `r round(res["rich.rare", "rho.rain"], 2)`), so it is not only a sampling effect of more trees in wetter plots. In the linear model, richness increases by `r round(1000 * coef(model)["rain"], 1)` species per 1000 mm of rainfall. A decrease with a longer dry season was not found (Spearman p = `r round(min(res[, "p.dry"]), 2)` to `r round(max(res[, "p.dry"]), 2)`; linear model p = `r round(summary(model)$coefficients["dry", "Pr(>|t|)"], 3)`). Rainfall and dry-season length together explain `r round(100 * summary(model)$adj.r.squared)`% of the variation in richness.
+
+**H2 partly supported.** Richness, rarefied richness, Shannon and inverse Simpson diversity differ among the disturbance levels (Kruskal-Wallis, all p < 0.001), and the richness difference remains when rainfall is taken into account. Compared with slightly disturbed plots, moderately disturbed plots have `r abs(round(cf["disturbModerately", "Estimate"], 1))` and highly disturbed plots `r abs(round(cf["disturbHighly", "Estimate"], 1))` fewer species (both p < 0.001). The decrease is not steady, as moderately disturbed plots have the lowest diversity. Rainfall and disturbance together explain `r round(100 * summary(model.d)$adj.r.squared)`% of the variation in richness. Community completeness does not differ among the disturbance levels (p = `r round(kruskal.test(completeness ~ disturb)$p.value, 3)`), so this part of the hypothesis is not supported.
+
+**H3 not supported.** Multiplicative beta diversity seems to increase from dry deciduous to evergreen forest (`r paste(round(beta.obs[, "beta.mult"], 2), collapse = ", ")`), but the difference is not significant (permutation test p = `r p.perm`). With the same number of plots per group, the order stays the same, but the values are much closer (`r paste(round(beta.sub, 2), collapse = ", ")`). The higher beta diversity of the evergreen group is therefore mainly a result of its larger number of plots.
+
+Slightly disturbed plots are also the wettest, so the effects of rainfall and disturbance cannot be separated completely. This matches Q2 (Section 4.12), where climate and disturbance share a large part of the explained variation in composition. The data are observational, so the results show associations and not causes.
+
+## 3.6. Limitations
+
+- Correlated predictors. Rainfall and dry-season length are moderately correlated (r = `r round(cor(rain, dry), 2)`), and disturbance differs strongly in rainfall among its levels. The effects of climate and disturbance cannot be separated completely.
+- Dry-season length. It varies little among the plots, so its effect is probably underestimated compared with rainfall.
+- Unequal sample sizes. The forest groups contain `r paste(table(grp), collapse = ", ")` plots, so beta diversity is only comparable with equal sampling effort, and the small dry-deciduous group limits the strength of the comparison.
+- Rarefaction. The smallest plot has only `r min(rowSums(comm_macro))` trees, so rarefied richness uses only a small part of the information of larger plots.
+- Non-normal data. Most diversity measures and the residuals of the richness model deviate from normality, so p-values of the linear models are approximate and the Spearman results are used as the main evidence.
+- Community completeness. It depends on the probability threshold (0.7) for dark diversity and on species co-occurrence in the dataset.
+- Multiple tests. Several diversity measures were tested against the same predictors, but the main rainfall relationships are far below 0.001, so they are robust against a correction for multiple testing.
+- Observational data. The associations do not demonstrate ecological mechanisms.
+
+# 4. Community composition
+Main responsibility: Auli Zingel
+
+**Q2. Community composition: what structures it more, climate or disturbance?**
+
+## Research question and hypotheses
+
+The aim is to investigate whether climate or disturbance is more strongly associated with differences in woody plant community composition across the 96 macroplots in the central Western Ghats (Ramesh et al. 2010).
+
+**The group-work plan identifies two hypotheses:**
+
+1. Rainfall and dry-season length set the main floristic turnover from evergreen to deciduous forest.
+2. Disturbance shifts plots towards deciduous and non-endemic species.
+
+The analyses below test relationships between community composition, climate, forest type and disturbance. Both hypotheses are also tested directly with the species traits: the share of deciduous and endemic individuals in each plot is compared with rainfall, dry-season length and disturbance (Section 4.7). The main question, climate versus disturbance, is answered by testing the actual climate variables (rainfall, dry-season length and altitude) and disturbance together in one PERMANOVA and in a variation partitioning (Section 4.10).
+
+## 4.1. Load data
+
+Aim: test whether climate or disturbance structures woody plant community composition
+Why: NMDS on Bray-Curtis dissimilarities shows the composition gradients; PERMANOVA and variation partitioning compare climate and disturbance; DCA gives the gradient length for P4 
+
+
+```{r q2-load-data}
+load("Data/clean/clean_data.RData", verbose = TRUE)
+
+# All tables have the plots in the same order
+stopifnot(identical(rownames(comm_macro), env$PlotID))
+
+# Species information (family, deciduous/evergreen, endemic) in the same order as the columns of comm_macro
+sp_info <- splist[match(colnames(comm_macro), splist$SpCode), ]
+stopifnot(identical(sp_info$SpCode, colnames(comm_macro)))
+stopifnot(!anyNA(sp_info$Pheno), !anyNA(sp_info$WGEnd))
+```
+The community matrix contains the macroplot abundances of adult woody plants. The plot-order check confirms that the rows of the community matrix correspond to the same plots and order as the environmental data. The species list was matched to the columns of the community matrix, so that the species traits and the abundances refer to the same set of 398 taxa (the unidentified category was already removed during data cleaning).
+
+## 4.2. Prepare the community data
+
+```{r q2-prepare-community}
+# Use the macroplot community matrix, representing the adult woody plants.
+# Log transformation reduces the influence of very abundant species.
+
+comm_log <- log1p(comm_macro)
+
+# Calculate Bray-Curtis dissimilarity between plots
+bray_dist <- vegdist(comm_log, method = "bray")
+
+# Inspect the dissimilarity matrix
+summary(bray_dist)
+```
+
+The Bray-Curtis dissimilarities range from **0.3015 to 1.0000**, with a median of **0.7774** and a mean of **0.7678**. This indicates generally high dissimilarity among plots, although the range also shows that some pairs of plots are more similar than others. Bray-Curtis is appropriate for abundance data because it compares shared abundances and does not treat joint absences as evidence of similarity.
+
+## 4.3. Detrended Correspondence Analysis (DCA)
+
+DCA was used to estimate the length of the main compositional gradient. This helps assess whether species turnover is sufficiently long for unimodal-response methods to be appropriate. The primary gradient-length check is run on the original abundance matrix. A second DCA on the log-transformed matrix is included as a sensitivity check, because the subsequent Bray-Curtis and NMDS analyses use the log-transformed data.
+
+```{r q2-dca}
+# Primary DCA on the original abundance data
+dca_raw <- decorana(comm_macro)
+dca_raw
+
+# Sensitivity check on the log-transformed abundance data
+dca_log <- decorana(comm_log)
+dca_log
+
+# Plot the primary DCA
+plot(dca_raw, main = "DCA of woody plant communities")
+```
+
+The first DCA axis has a gradient length of **7.7434 standard-deviation units** for the original abundance data. The corresponding gradient length for the log-transformed data is **5.8434**. Both values indicate a long compositional gradient and substantial floristic turnover among plots. The conclusion is therefore not dependent on whether the original or log-transformed abundances are used.
+
+A long DCA gradient supports the use of methods that allow unimodal species responses when relating composition to environmental gradients. However, DCA by itself does not identify which environmental variable causes the turnover; the relationships with rainfall, dry-season length, altitude, forest type and disturbance are examined separately below.
+
+For the constrained ordination carried out by P4, gradient lengths above about 4 standard-deviation units indicate unimodal species responses, so CCA is more appropriate than RDA for these data.
+
+## 4.4. Nonmetric Multidimensional Scaling (NMDS)
+
+NMDS was used to represent differences in woody plant community composition among plots. Bray-Curtis dissimilarity was used because the data consist of species abundances. The analysis uses three dimensions and a fixed random seed to make the result reproducible.
+
+```{r q2-nmds}
+set.seed(123)
+
+nmds <- metaMDS(
+  comm_log,
+  distance = "bray",
+  k = 3,
+  trymax = 100,
+  autotransform = FALSE
+)
+
+# Inspect the NMDS result and stress
+nmds
+nmds$stress
+
+# Check how well the ordination represents the original distances
+stressplot(nmds, bray_dist)
+```
+
+The three-dimensional NMDS solution has a stress value of **0.0968**, indicating a good representation of the rank-order relationships in the Bray-Curtis dissimilarities. The ordination can therefore be interpreted with reasonable confidence. The NMDS figures below display only NMDS1 and NMDS2; the stress value refers to the full three-dimensional solution, not to the two-dimensional projections shown in the figures. The orientation of NMDS axes is arbitrary, so ecological interpretation is based on relative positions and fitted environmental relationships rather than on the sign of an axis alone.
+
+## 4.5. Environmental relationships: `envfit`
+
+Environmental variables were fitted to the NMDS to assess their associations with community composition. Continuous variables are fitted as vectors, while categorical variables are represented by group centroids. Each fit is an individual association with the ordination; the R-squared values are not independent estimates of the variation uniquely explained by each predictor.
+
+```{r q2-envfit}
+env_variables <- env[, c(
+  "Rain",
+  "DryMo",
+  "Alt",
+  "ForestType",
+  "Disturbance"
+)]
+
+set.seed(123)
+
+fit_env <- envfit(
+  nmds,
+  env_variables,
+  permutations = 999
+)
+
+# Inspect the fitted environmental variables
+fit_env
+```
+
+The environmental fits are all statistically significant with **p = 0.001**. Their individual R-squared values are:
+
+| Environmental variable | R-squared | p-value |
+|:--|--:|--:|
+| Rainfall (`Rain`) | 0.6931 | 0.001 |
+| Forest type (`ForestType`) | 0.6567 | 0.001 |
+| Disturbance (`Disturbance`) | 0.4509 | 0.001 |
+| Altitude (`Alt`) | 0.4283 | 0.001 |
+| Dry-season length (`DryMo`) | 0.3246 | 0.001 |
+
+Rainfall has the strongest individual fit to the NMDS configuration, followed by forest type. Disturbance is also significantly associated with community composition. These results support the view that both climatic conditions and disturbance are related to floristic turnover. However, because the predictors may be correlated, the `envfit` results alone cannot establish that rainfall has a stronger independent effect than disturbance.
+
+The R-squared values are also not directly comparable among all variables. A factor with many levels (`ForestType`, ten levels) can fit the ordination more closely than a single continuous vector simply because it has more parameters, and two forest types have very few plots (DP has one and MSA has two). In addition, forest types are defined from the dominant tree species, so a strong association between forest type and community composition is partly built into the classification. The comparison of rainfall with disturbance is therefore more informative than the position of forest type in the table.
+
+The combined plot of all variables can be difficult to read because the categorical forest-type variable contains many levels. The following plot therefore displays the continuous environmental variables separately, while the full `envfit` results above retain the categorical variables as well.
+
+```{r q2-envfit-climate-plot}
+set.seed(123)
+
+fit_env_climate <- envfit(
+  nmds,
+  env[, c("Rain", "DryMo", "Alt")],
+  permutations = 999
+)
+
+group_cols <- c("orange", "lightgreen", "darkgreen")   # dry, moist deciduous, evergreen
+
+plot(
+  nmds,
+  type = "n",
+  xlim = c(-2, 2), ylim = c(-1.7, 1), #remove the empty space around the points
+  main = "Continuous environmental relationships with community composition"
+)
+points(nmds, display = "sites", pch = 19, col = group_cols[env$ForestGroup])
+plot(fit_env_climate, p.max = 0.05, col = "red")
+legend("bottomright", legend = levels(env$ForestGroup), col = group_cols, pch = 19,
+       bg = "white")
+```
+Wet plots have evergreen communities, and dry plots on the left have deciduous one. Rain is also the longest arrow (R² = 0.69), so it matches composition best of the three variables. This supports the first Q2 hypothesis that rainfall sets the main turnover from evergreen to deciduous forest.
+
+
+## 4.6. Environmental surfaces: `ordisurf`
+
+`ordisurf` was used to display fitted environmental surfaces for rainfall and dry-season length across the NMDS configuration. The surfaces help visualise how these continuous variables change across the ordination. They are descriptive visualisations and should be interpreted alongside the permutation results from `envfit`.
+
+```{r q2-ordisurf-rain}
+group_cols <- c("orange", "lightgreen", "darkgreen")   # dry, moist deciduous, evergreen
+
+plot(
+  nmds,
+  type = "n",
+  xlim = c(-2, 2), ylim = c(-1.7, 1),
+  main = "Rainfall across the NMDS ordination"
+)
+points(nmds, display = "sites", pch = 19, col = group_cols[env$ForestGroup])
+ordisurf(
+  nmds,
+  env$Rain,
+  add = TRUE,
+  col = "blue",
+  labcex = 0.8
+)
+legend("bottomright", legend = levels(env$ForestGroup), col = group_cols, pch = 19,
+       bg = "white")
+```
+
+```{r q2-ordisurf-drymo}
+plot(
+  nmds,
+  type = "n",
+  xlim = c(-2, 2), ylim = c(-1.7, 1),
+  main = "Dry-season length across the NMDS ordination"
+)
+points(nmds, display = "sites", pch = 19, col = group_cols[env$ForestGroup])
+ordisurf(
+  nmds,
+  env$DryMo,
+  add = TRUE,
+  col = "purple",
+  labcex = 0.8
+)
+legend("bottomright", legend = levels(env$ForestGroup), col = group_cols, pch = 19,
+       bg = "white")
+```
+The fitted surfaces show that rainfall and dry-season length vary across the community ordination. Together with their significant `envfit` results, this is consistent with the first hypothesis that climatic gradients are associated with floristic turnover. These plots do not, on their own, separate the effects of climate from forest type or disturbance.
+
+
+## 4.7. Deciduous and endemic species along the climate and disturbance gradients
+
+Both hypotheses make predictions about the kind of species that occur in the plots. The first predicts a turnover from evergreen to deciduous forest along the rainfall and dry-season gradients. The second predicts that disturbance increases the share of deciduous species and decreases the share of endemic species. These predictions are tested directly using the species traits in the species list (`Pheno`: D = deciduous, E = evergreen; `WGEnd`: 1 = endemic to the Western Ghats). For every plot, the share of individuals that belong to deciduous species and the share that belong to endemic species were calculated. This is a community-weighted mean of a 0/1 trait (abundance-weighted proportion, as in class).
+
+```{r q2-trait-shares}
+# Share (%) of individuals in each plot belonging to deciduous and to endemic species
+env$pct_decid <- 100 * as.vector(as.matrix(comm_macro) %*% (sp_info$Pheno == "D")) / rowSums(comm_macro)
+env$pct_endem <- 100 * as.vector(as.matrix(comm_macro) %*% (sp_info$WGEnd == 1)) / rowSums(comm_macro)
+
+summary(env[, c("pct_decid", "pct_endem")])
+```
+
+#### Relationship with rainfall and dry-season length (hypothesis 1)
+
+The shares are bounded between 0 and 100 and are strongly skewed, so Spearman rank correlations were used.
+
+```{r q2-trait-climate}
+trend_tests <- lapply(c("Rain", "DryMo"), function(v) {
+  lapply(c("pct_decid", "pct_endem"), function(s) {
+    ct <- cor.test(env[[v]], env[[s]], method = "spearman", exact = FALSE)
+    data.frame(climate_variable = v, share = s, rho = unname(ct$estimate), p_value = ct$p.value)
+  })
+})
+trend_tab <- do.call(rbind, unlist(trend_tests, recursive = FALSE))
+
+knitr::kable(trend_tab, digits = 4,
+             caption = "Spearman correlations of the deciduous and endemic share with rainfall and dry-season length")
+
+# helper to pick one correlation coefficient for the text below
+rho <- function(v, s) round(trend_tab$rho[trend_tab$climate_variable == v & trend_tab$share == s], 2)
+```
+
+The share of deciduous individuals decreases strongly with rainfall (Spearman rho = **`r rho("Rain", "pct_decid")`**) and increases with the length of the dry season (rho = **`r rho("DryMo", "pct_decid")`**). The share of endemic individuals increases strongly with rainfall (rho = **`r rho("Rain", "pct_endem")`**). Rainfall is therefore much more closely related to the evergreen-deciduous turnover than dry-season length is. Dry-season length varies little among the plots (four to seven months, and most plots have six), which limits what it can explain.
+
+#### Relationship with disturbance (hypothesis 2)
+
+Disturbance and potential forest type overlap strongly in this dataset: most dry and moist deciduous plots are moderately or highly disturbed, whereas most slightly disturbed plots are evergreen. A comparison across all plots would therefore mainly show that deciduous forests are deciduous. To separate the two, disturbance was compared only among the 68 plots of potentially evergreen forest (`ForestGroup == "Evergreen"`), using a Kruskal-Wallis test.
+
+```{r q2-trait-disturbance, fig.width=9, fig.height=7}
+evergreen <- env$ForestGroup == "Evergreen"
+
+par(mfrow = c(1, 2))
+boxplot(pct_decid ~ Disturbance, data = env[evergreen, ],
+        xlab = "Disturbance", ylab = "Deciduous individuals (%)",
+        main = "Deciduous share (evergreen forest plots)", col = "grey85")
+boxplot(pct_endem ~ Disturbance, data = env[evergreen, ],
+        xlab = "Disturbance", ylab = "Endemic individuals (%)",
+        main = "Endemic share (evergreen forest plots)", col = "grey85")
+par(mfrow = c(1, 1))
+
+kw_decid <- kruskal.test(pct_decid ~ Disturbance, data = env[evergreen, ])
+kw_endem <- kruskal.test(pct_endem ~ Disturbance, data = env[evergreen, ])
+kw_decid
+kw_endem
+
+# Mean shares per disturbance level
+mean_decid <- round(tapply(env$pct_decid[evergreen], env$Disturbance[evergreen], mean), 0)
+mean_endem <- round(tapply(env$pct_endem[evergreen], env$Disturbance[evergreen], mean), 0)
+mean_decid
+mean_endem
+```
+
+Rainfall also differs among the disturbance levels, so a linear model was fitted to check whether the disturbance differences remain after rainfall is taken into account.
+
+```{r q2-trait-lm}
+lm_decid <- lm(pct_decid ~ Rain + Disturbance, data = env[evergreen, ])
+lm_endem <- lm(pct_endem ~ Rain + Disturbance, data = env[evergreen, ])
+
+summary(lm_decid)
+summary(lm_endem)
+```
+
+Among the evergreen forest plots, both shares differ significantly among the disturbance levels (Kruskal-Wallis, deciduous share p = **`r format.pval(kw_decid$p.value, digits = 2)`**, endemic share p = **`r format.pval(kw_endem$p.value, digits = 2)`**). Slightly disturbed plots have a mean deciduous share of **`r mean_decid["Slightly"]`%** and an endemic share of **`r mean_endem["Slightly"]`%**, compared with **`r mean_decid["Moderately"]`%** and **`r mean_endem["Moderately"]`%** in moderately disturbed plots and **`r mean_decid["Highly"]`%** and **`r mean_endem["Highly"]`%** in highly disturbed plots. The largest difference is between slightly disturbed plots and the two disturbed levels. The differences remain after rainfall is included in the model: relative to slightly disturbed plots, the deciduous share is **`r round(coef(lm_decid)["DisturbanceModerately"], 1)`** and **`r round(coef(lm_decid)["DisturbanceHighly"], 1)`** percentage points higher in moderately and highly disturbed plots, and the endemic share is **`r round(coef(lm_endem)["DisturbanceModerately"], 1)`** and **`r round(coef(lm_endem)["DisturbanceHighly"], 1)`** percentage points different (all p < 0.001). Disturbance is therefore associated with a shift towards deciduous and non-endemic species within the evergreen forest plots, which is what the second hypothesis predicts. The shares were calculated from the same community data as the ordination, so these tests describe the composition rather than provide an independent confirmation of the ordination result.
+
+## 4.8. Cluster analysis
+
+Hierarchical clustering of the Bray-Curtis dissimilarity matrix was used to group plots with similar composition. Four linkage methods were compared by the cophenetic correlation, which measures how well the dendrogram distances reproduce the original dissimilarities.
+
+```{r q2-linkage}
+link_methods <- c("single", "complete", "average", "ward.D2")
+
+coph_cor <- sapply(link_methods, function(m) {
+  cor(bray_dist, cophenetic(hclust(bray_dist, method = m)))
+})
+round(coph_cor, 3)
+```
+
+Average linkage reproduces the original dissimilarities best (cophenetic correlation **`r round(coph_cor["average"], 3)`**, compared with **`r round(coph_cor["ward.D2"], 3)`** for Ward, **`r round(coph_cor["complete"], 3)`** for complete and **`r round(coph_cor["single"], 3)`** for single linkage) and was therefore used. The dendrogram was cut into three clusters to allow comparison with the three broad forest groups (dry deciduous, moist deciduous and evergreen). The choice of three clusters is therefore an exploratory comparison choice, not a claim that three is the objectively optimal number of clusters.
+
+```{r q2-clustering}
+clustering <- hclust(
+  bray_dist,
+  method = "average"
+)
+
+plot(
+  clustering,
+  main = "Hierarchical clustering of woody plant communities",
+  xlab = "Plots",
+  sub = "",
+  cex = 0.6
+)
+
+clusters <- cutree(clustering, k = 3)
+
+# Number of plots in each cluster
+table(clusters)
+
+# Compare clusters with all ten forest types
+table(
+  Cluster = clusters,
+  ForestType = env$ForestType
+)
+
+# Compare clusters with the three broad forest groups
+table(
+  Cluster = clusters,
+  ForestGroup = env$ForestGroup
+)
+
+# Compare clusters with disturbance
+table(
+  Cluster = clusters,
+  Disturbance = env$Disturbance
+)
+```
+
+The three clusters contain **45, 44 and 7 plots**, respectively. Their composition is summarised below.
+
+| Cluster | Dry deciduous | Moist deciduous | Evergreen | Slightly disturbed | Moderately disturbed | Highly disturbed |
+|--:|--:|--:|--:|--:|--:|--:|
+| 1 | 0 | 0 | 45 | 34 | 3 | 8 |
+| 2 | 8 | 20 | 16 | 2 | 20 | 22 |
+| 3 | 0 | 0 | 7 | 6 | 0 | 1 |
+
+All 28 deciduous plots (8 dry deciduous and 20 moist deciduous) occur in Cluster 2, together with 16 evergreen plots. Clusters 1 and 3 contain only evergreen plots. The disturbance table shows a corresponding pattern: Cluster 1 is mostly slightly disturbed (34 of 45 plots), whereas Cluster 2 is mostly moderately or highly disturbed (42 of 44 plots). Cluster 3 is small and consists mainly of slightly disturbed plots (6 of 7).
+
+The comparison with the ten forest types shows that clusters do not simply reproduce each forest-type category. For example, all ATT and LTD plots fall in Cluster 2, most PDH plots fall in Cluster 1, and all PPH plots fall in Cluster 3. Other forest types, including KAN, DDD, PDH, DDD+P and DHP, are distributed across more than one cluster. This indicates that the clustering identifies broader similarities in community composition rather than a one-to-one separation of every forest type.
+
+The pattern is consistent with an association between disturbance and community composition, but it does not demonstrate that disturbance caused the differences. Forest type and disturbance are also strongly associated with one another in this dataset, which limits how independently their effects can be interpreted.
+
+```{r q2-cluster-nmds}
+cluster_cols  <- c("darkgreen", "orange", "blue")
+cluster_names <- c("1: Evergreen", "2: Deciduous, disturbed", "3: Wettest evergreen")
+
+par(mar = c(5, 4, 4, 13), xpd = TRUE)   # wider right margin; allow drawing outside the plot
+
+plot(
+  nmds,
+  type = "n",
+  xlim = c(-2, 2), ylim = c(-1.7, 1),
+  main = "Three community clusters in the NMDS"
+)
+points(nmds, display = "sites", pch = 19, col = cluster_cols[clusters])
+ordiellipse(nmds, clusters, col = cluster_cols, lwd = 2, label = FALSE)
+legend("topright", inset = c(-0.55, 0), legend = cluster_names, col = cluster_cols,
+       pch = 19, bty = "n", title = "Cluster")
+
+par(mar = c(5, 4, 4, 2) + 0.1, xpd = FALSE)   # reset to normal for the next plots
+```
+
+#### Characterising the clusters
+
+The clusters were described by their mean rainfall, their share of deciduous and endemic individuals and their disturbance, and by the species that indicate them. Indicator species were found with the indicator value (IndVal) method, as in class. Because the clusters have very unequal sizes (45, 44 and 7 plots), the group-size corrected version (`IndVal.g`) was used and only species that indicate one single cluster were considered (De Cáceres and Legendre 2009).
+
+```{r q2-cluster-description}
+env$cluster <- factor(clusters)
+
+cluster_tab <- env %>%
+  group_by(cluster) %>%
+  summarise(
+    n_plots = n(),
+    mean_rainfall = round(mean(Rain)),
+    mean_pct_decid = round(mean(pct_decid), 1),
+    mean_pct_endem = round(mean(pct_endem), 1),
+    pct_highly_disturbed = round(100 * mean(Disturbance == "Highly"), 1)
+  )
+
+knitr::kable(cluster_tab,
+             caption = "Rainfall, deciduous and endemic share and disturbance of the three clusters")
+```
+
+```{r q2-indval}
+set.seed(123)
+
+indval <- multipatt(
+  comm_macro,
+  clusters,
+  func = "IndVal.g",          # corrected for unequal cluster sizes
+  duleg = TRUE,               # only species indicating a single cluster
+  control = how(nperm = 999)
+)
+
+indval_species <- indval$sign
+indval_species$SpCode <- rownames(indval_species)
+
+# Number of significant indicator species per cluster
+table(Cluster = indval_species$index[indval_species$p.value <= 0.05])
+
+# The five strongest significant indicators of each cluster, with their names and traits
+indval_top <- indval_species %>%
+  filter(p.value <= 0.05) %>%
+  left_join(splist[, c("SpCode", "Name", "Family", "Pheno", "WGEnd")], by = "SpCode") %>%
+  group_by(index) %>%
+  slice_max(stat, n = 5, with_ties = FALSE) %>%
+  ungroup() %>%
+  arrange(index, desc(stat)) %>%
+  transmute(Cluster = index, Species = Name, Family,
+            Phenology = Pheno, Endemic = WGEnd,
+            IndVal = round(stat, 3), p_value = p.value)
+
+knitr::kable(indval_top,
+             caption = "Five strongest indicator species of each cluster (Phenology: D = deciduous, E = evergreen; Endemic: 1 = endemic to the Western Ghats)")
+```
+
+The three clusters correspond to three distinct kinds of forest. **Cluster 1** (**`r cluster_tab$n_plots[1]`** plots; mean rainfall **`r cluster_tab$mean_rainfall[1]`** mm) is a predominantly evergreen forest with a low deciduous share (**`r cluster_tab$mean_pct_decid[1]`%**) and a moderate endemic share (**`r cluster_tab$mean_pct_endem[1]`%**). Its strongest indicators, such as *Aporosa lindleyana*, *Olea dioica*, *Flacourtia montana*, *Mimusops elengi* and *Ixora brachiata*, are evergreen. **Cluster 2** (**`r cluster_tab$n_plots[2]`** plots; **`r cluster_tab$mean_rainfall[2]`** mm) is the deciduous cluster, with a deciduous share of **`r cluster_tab$mean_pct_decid[2]`%** and an endemic share of only **`r cluster_tab$mean_pct_endem[2]`%**. Half of its plots are highly disturbed (**`r cluster_tab$pct_highly_disturbed[2]`%**). Its strongest indicators are mainly deciduous trees of dry and moist deciduous forest, such as *Terminalia paniculata*, *Terminalia alata*, *Xylia xylocarpa* and *Lagerstroemia microcarpa*. **Cluster 3** (**`r cluster_tab$n_plots[3]`** plots; **`r cluster_tab$mean_rainfall[3]`** mm) is the wettest, almost entirely evergreen cluster (deciduous share **`r cluster_tab$mean_pct_decid[3]`%**) with the highest endemic share (**`r cluster_tab$mean_pct_endem[3]`%**). Its indicators include *Poeciloneuron indicum*, *Litsea floribunda*, *Persea macrantha* and *Litsea mysorensis*; several of them are endemic to the Western Ghats.
+
+The clusters therefore follow the rainfall gradient and the evergreen-deciduous turnover described in the first hypothesis. The deciduous cluster also contains the highest share of highly disturbed plots, in line with the second hypothesis, but, as noted above, this pattern cannot be separated from forest type on the basis of the clusters alone. The indicator values and permutation p-values describe associations between species and clusters; they are not corrected for the number of species tested and are used descriptively.
+
+The forest-type codes and their dominant species are listed in Section 2.1.
+
+## 4.9. Species vectors to characterise community composition
+
+Species abundances were fitted to the NMDS configuration using `envfit`. The resulting vectors identify species whose abundances are associated with directions in the ordination. The permutation p-values were adjusted using the Benjamini-Hochberg procedure to account for testing many species.
+
+```{r q2-species-vectors}
+set.seed(123)
+
+fit_species <- envfit(
+  nmds,
+  comm_log,
+  permutations = 999
+)
+
+# Extract species vector scores and permutation results
+species_results <- as.data.frame(
+  scores(fit_species, display = "vectors")
+)
+
+species_results$Species <- rownames(species_results)
+species_results$p_value <- fit_species$vectors$pvals
+species_results$r_squared <- fit_species$vectors$r
+
+# Adjust p-values across all species using Benjamini-Hochberg
+species_results$p_adjusted <- p.adjust(
+  species_results$p_value,
+  method = "BH"
+)
+
+# Match species codes to full names and families
+species_named <- species_results %>%
+  left_join(splist, by = c("Species" = "SpCode")) %>%
+  arrange(desc(r_squared))
+
+# Retain species significant after multiple-testing correction
+significant_species_adjusted <- species_named %>%
+  filter(p_adjusted < 0.05)
+
+# Number of species that remain significant after correction
+nrow(significant_species_adjusted)
+
+# Display the 15 strongest corrected species relationships
+species_top15 <- head(
+  significant_species_adjusted %>% arrange(desc(r_squared)) %>%
+    select(Species, Name, Family, r_squared, p_value, p_adjusted),
+  15
+)
+
+knitr::kable(
+  species_top15,
+  digits = 4,
+  caption = "Fifteen strongest species associations with the NMDS configuration after Benjamini-Hochberg correction"
+)
+```
+
+A total of **`r nrow(significant_species_adjusted)` species** remain significant after Benjamini-Hochberg correction out of **`r nrow(species_results)` species tested**. The strongest unadjusted fits include *Terminalia paniculata*, *Knema attenuata*, *Litsea floribunda*, *Nothopegia racemosa* and *Persea macrantha*. The corrected table above is used for inference; the unadjusted p-values should not be used alone to claim that individual species are significant.
+
+The species-vector R-squared values describe how strongly each species is associated with the displayed ordination scores. They are not percentages of the total variation in the original community matrix explained by each species. The vectors use the first two NMDS axes for the displayed two-dimensional species plot.
+
+```{r q2-species-vectors-plot}
+# Plot the 15 strongest species that remain significant after correction
+site_scores   <- scores(nmds, display = "sites", choices = c(1, 2))
+vector_scores <- scores(fit_species, display = "vectors", choices = c(1, 2))
+
+species_to_plot   <- species_top15$Species
+vector_scores_top <- vector_scores[species_to_plot, , drop = FALSE]
+
+# Scale arrows to fit the site-score plot
+arrow_scale <- 0.75 * max(abs(site_scores)) / max(abs(vector_scores_top))
+arrow_ends  <- vector_scores_top * arrow_scale
+
+# Plot limits that include both the plots and the arrow tips (+10 % for the labels)
+x_lim <- range(c(site_scores[, 1], arrow_ends[, 1], 0)) * 1.1
+y_lim <- range(c(site_scores[, 2], arrow_ends[, 2], 0)) * 1.1
+
+cluster_cols <- c("darkgreen", "orange", "blue")   # same colours as the cluster plot
+
+plot(
+  site_scores,
+  type = "n",
+  xlim = x_lim, ylim = y_lim,
+  xlab = "NMDS1",
+  ylab = "NMDS2",
+  main = "Strongest corrected species vectors",
+  asp = 1
+)
+points(site_scores, pch = 19, col = cluster_cols[clusters])
+arrows(
+  0, 0,
+  arrow_ends[, 1], arrow_ends[, 2],
+  length = 0.08,
+  col = "grey20"
+)
+text(
+  arrow_ends[, 1], arrow_ends[, 2],
+  labels = species_to_plot,
+  col = "grey20",
+  pos = 3,
+  cex = 0.65,
+  xpd = TRUE
+)
+```
+
+The species vectors provide a way to characterise the compositional differences represented by the NMDS. They are associations with the ordination, not evidence that these species caused the separation among plots. Species-level interpretation should also consider the number of tests and the fact that the NMDS is a reduced representation of the full community data.
+
+## 4.10. PERMANOVA and variation partitioning: climate, forest group and disturbance
+
+PERMANOVA (`adonis2`) tests whether community composition differs in relation to explanatory variables. The marginal tests (`by = "margin"`) assess each term while accounting for the other terms in the model. All models use the same plots and the log-transformed Bray-Curtis community data. The first model uses the actual climate variables together with disturbance, because this is the direct comparison asked for by the research question. The following model uses the three broad forest groups, which are a classification of the vegetation rather than a climate measurement.
+
+### Climate and disturbance: the direct test of Q2
+
+```{r q2-permanova-climate}
+set.seed(123)
+
+permanova_climate <- adonis2(
+  comm_log ~ Rain + DryMo + Alt + Disturbance,
+  data = env,
+  method = "bray",
+  permutations = 999,
+  by = "margin"
+)
+
+permanova_climate
+```
+
+All four terms are statistically significant. Their marginal R-squared values are **`r round(permanova_climate["Rain", "R2"], 4)`** for rainfall, **`r round(permanova_climate["DryMo", "R2"], 4)`** for dry-season length, **`r round(permanova_climate["Alt", "R2"], 4)`** for altitude and **`r round(permanova_climate["Disturbance", "R2"], 4)`** for disturbance. Rainfall and disturbance therefore have similar marginal R-squared values, whereas dry-season length and altitude add less. The F-statistic, which takes the number of parameters into account, is larger for rainfall (**`r round(permanova_climate["Rain", "F"], 2)`**) than for disturbance (**`r round(permanova_climate["Disturbance", "F"], 2)`**). A term-by-term comparison is not fair to the three-variable climate set, because disturbance is a single factor. The variation partitioning below compares the two sets directly.
+
+```{r q2-varpart}
+# Variation partitioning of the Bray-Curtis dissimilarities between climate and disturbance
+vp_clim_dist <- varpart(
+  bray_dist,
+  ~ Rain + DryMo + Alt,
+  ~ Disturbance,
+  data = env
+)
+
+vp_clim_dist
+
+plot(vp_clim_dist, bg = c("skyblue", "orange"), Xnames = c("Climate", "Disturbance"))
+
+# Adjusted R-squared of the fractions: [a] climate alone, [b] disturbance alone, [c] shared, [d] unexplained
+adj_fr <- vp_clim_dist$part$indfract[, 3]
+```
+
+The variation partitioning uses the adjusted R-squared, which accounts for the number of variables in each set. Climate alone explains **`r round(100 * adj_fr[1], 1)`%** of the variation in community composition, disturbance alone explains **`r round(100 * adj_fr[2], 1)`%**, the two share **`r round(100 * adj_fr[3], 1)`%**, and **`r round(100 * adj_fr[4], 1)`%** remains unexplained. Climate (rainfall, dry-season length and altitude) therefore explains more composition on its own than disturbance does, but a large part of the explained variation is shared, because disturbed plots are concentrated in the drier forest types. The unexplained part is large, which is common for species-rich tropical tree communities.
+
+### Broad forest-group model
+
+A second model uses the three broader groups: dry deciduous, moist deciduous and evergreen. This provides a direct comparison with the broad forest transition described in the first hypothesis.
+
+```{r q2-permanova-forestgroup}
+# Inspect group sizes and the association between forest group and disturbance
+table(env$ForestGroup)
+table(env$ForestGroup, env$Disturbance)
+
+keep_group <- complete.cases(
+  env[, c("ForestGroup", "Disturbance")]
+)
+
+comm_group <- comm_log[keep_group, , drop = FALSE]
+env_group <- droplevels(env[keep_group, , drop = FALSE])
+
+set.seed(123)
+
+permanova_group <- adonis2(
+  comm_group ~ ForestGroup + Disturbance,
+  data = env_group,
+  method = "bray",
+  permutations = 999,
+  by = "margin"
+)
+
+permanova_group
+```
+
+The broad forest-group model also finds significant associations for both predictors. ForestGroup has a marginal R-squared of **0.0863** (8.6%; *p* = 0.001), while disturbance has a marginal R-squared of **0.0903** (9.0%; *p* = 0.001). Their marginal R-squared values are very similar in this model. This supports an association of both broad forest grouping and disturbance with community composition, but does not establish that either has a greater independent causal effect. The three broad groups are a coarse stand-in for climate: the evergreen group contains 68 plots that cover almost the whole rainfall range, which is why the climate model above is the more informative comparison with disturbance.
+
+The distribution of disturbance across forest groups is uneven: dry deciduous plots comprise 1 moderately and 7 highly disturbed plots; moist deciduous plots comprise 1 slightly, 13 moderately and 6 highly disturbed plots; evergreen plots comprise 41 slightly, 9 moderately and 18 highly disturbed plots. This overlap and imbalance make it difficult to separate the effects of forest group and disturbance.
+
+## 4.11. Check multivariate dispersion: `betadisper`
+
+`betadisper` tests whether groups differ in their multivariate dispersion, measured as distances to group centroids (Anderson 2006). This is important for interpreting PERMANOVA because a significant PERMANOVA can reflect differences in group location, differences in dispersion, or both.
+
+### Dispersion among disturbance levels
+
+```{r q2-betadisper-disturbance}
+disturbance_dispersion <- betadisper(bray_dist, group = env$Disturbance)
+
+permutest(disturbance_dispersion, permutations = 999)
+
+boxplot(
+  disturbance_dispersion,
+  main = "Community dispersion by disturbance",
+  ylab = "Distance to group centroid",
+  xlab = "Disturbance"
+)
+```
+
+There is no statistically significant evidence of different dispersion among disturbance levels (**F = 0.5779, p = 0.563**). This makes the significant disturbance PERMANOVA result less likely to be explained simply by differences in group spread. It is therefore reasonable to interpret the disturbance result as evidence of differences in community composition among disturbance levels, while remembering that the analysis is observational and does not demonstrate causation.
+
+### Dispersion among the three broad forest groups
+
+```{r q2-betadisper-forestgroup}
+forestgroup_dispersion <- betadisper(
+  vegdist(comm_group, method = "bray"),
+  group = env_group$ForestGroup
+)
+
+permutest(
+  forestgroup_dispersion,
+  permutations = 999
+)
+
+boxplot(
+  forestgroup_dispersion,
+  main = "Community dispersion by forest group",
+  ylab = "Distance to group centroid",
+  xlab = "Forest group"
+)
+```
+
+Dispersion also differs significantly among the three broad forest groups (**F = 19.785, p = 0.001**). The boxplot shows greater dispersion in the evergreen group than in the two deciduous groups. The significant ForestGroup PERMANOVA result may partly reflect differences in within-group spread and should not be interpreted as a pure difference in group centroids.
+
+## 4.12. Overall interpretation of Q2 results
+
+The results indicate that **both climate and disturbance are associated with woody plant community composition, with climate, and rainfall in particular, the stronger of the two**.
+
+The first hypothesis (rainfall and dry-season length set the main floristic turnover from evergreen to deciduous forest) is supported for rainfall and only weakly for dry-season length. DCA indicates a long floristic gradient, with first-axis lengths of 7.7434 for the original abundance matrix and 5.8434 for the log-transformed matrix. Rainfall has the strongest individual environmental fit to the NMDS configuration (R-squared = 0.6931, p = 0.001). The share of deciduous individuals decreases with rainfall (rho = `r rho("Rain", "pct_decid")`) and the share of endemic individuals increases with it (rho = `r rho("Rain", "pct_endem")`), while the link with dry-season length is weaker (rho = `r rho("DryMo", "pct_decid")` for the deciduous share). Dry-season length is significant in the ordination and in the PERMANOVA (marginal R-squared = `r round(permanova_climate["DryMo", "R2"], 3)`), but it explains little, and it varies little among the plots. The clusters reproduce the same turnover: a deciduous cluster in the drier plots and two evergreen clusters in the wetter plots, with the wettest cluster having the highest endemic share.
+
+The second hypothesis (disturbance shifts plots towards deciduous and non-endemic species) is supported. Disturbance is significantly associated with community composition when rainfall, dry-season length and altitude are accounted for (marginal R-squared = `r round(permanova_climate["Disturbance", "R2"], 3)`), and its dispersion test is not significant. Within the evergreen forest plots, moderately and highly disturbed plots have a higher share of deciduous individuals (**`r mean_decid["Moderately"]`%** and **`r mean_decid["Highly"]`%**, compared with **`r mean_decid["Slightly"]`%** in slightly disturbed plots) and a lower share of endemic individuals (**`r mean_endem["Moderately"]`%** and **`r mean_endem["Highly"]`%**, compared with **`r mean_endem["Slightly"]`%**), and these differences remain after rainfall is taken into account. The data are observational, so this shows an association with disturbance and not that disturbance caused the shift.
+
+The answer to the main question is therefore that **climate structures composition more than disturbance does, when space is not considered**. In the variation partitioning, climate alone explains **`r round(100 * adj_fr[1], 1)`%** of the variation and disturbance alone **`r round(100 * adj_fr[2], 1)`%**, and the two share **`r round(100 * adj_fr[3], 1)`%**; about **`r round(100 * adj_fr[4])`%** of the variation is not explained by either. Climate and disturbance are not independent in this dataset: disturbed plots are concentrated in the drier, deciduous forest types, so the shared part is large. When space is added (Section 5.5), much of the climate effect turns out to be spatially structured, and climate and disturbance explain similar amounts independently of space. The forest-group PERMANOVA is not used for the ranking, because forest groups are partly defined by the species that they are tested against, and its result is complicated by significant differences in dispersion.
+
+## 4.13. Limitations
+
+1. **Unequal sample sizes.** The broad forest groups contain 8 dry deciduous, 20 moist deciduous and 68 evergreen plots. The small dry-deciduous sample limits the strength of comparisons involving that group.
+
+2. **Confounding between forest type and disturbance.** Disturbance is not distributed evenly across forest groups. For example, 7 of the 8 dry-deciduous plots are highly disturbed, whereas 41 of the 68 evergreen plots are slightly disturbed. The large shared fraction in the variation partitioning reflects the same overlap. The trait comparisons were therefore restricted to the evergreen forest plots, and rainfall was included in the models, but disturbance still differs somewhat in rainfall within that group.
+
+3. **Unequal multivariate dispersion.** `betadisper` is significant for ForestGroup (p = 0.001), so its PERMANOVA result may partly reflect differences in dispersion rather than only differences in group centroids. Dispersion does not differ significantly among disturbance levels (p = 0.563).
+
+4. **Correlated environmental predictors.** Rainfall, dry-season length, altitude and forest type are likely to covary across the study gradient. Individual `envfit` R-squared values describe separate associations. The unique fractions of the variation partitioning depend on the variables that were chosen to represent climate and disturbance.
+
+5. **Species multiple testing.** Many species were tested with `envfit`. Benjamini-Hochberg correction was therefore applied, and only the adjusted results are used for inferential species-level interpretation. The indicator species permutation p-values were not corrected and are used descriptively. Even these associations describe relationships with the ordination or the clusters and do not demonstrate ecological mechanisms.
+
+6. **Exploratory cluster selection.** The dendrogram was divided into three clusters to compare with the three broad forest groups. This choice is useful for the planned comparison but was not established as the statistically optimal number of clusters. Cluster 3 contains only seven plots and should be interpreted cautiously.
+
+7. **Ordination display.** The NMDS was fitted in three dimensions, but most plots show only the first two axes. The two-dimensional figures are projections of the three-dimensional solution. Species vectors shown for the two-dimensional display refer to the first two NMDS axes.
+
+8. **Dry-season length.** Dry-season length varies little among the plots (four to seven months, mostly six), so its effect is difficult to estimate and probably underestimated compared with rainfall.
+
+9. **Trait shares.** The deciduous and endemic shares are calculated from the same community data as the ordination, so their relationship with composition is partly built in. The shares are bounded percentages, and the linear models are used as an approximate check next to the non-parametric tests.
+
+10. **Large unexplained variation.** Climate and disturbance together leave most of the variation in composition unexplained. Other factors, such as soil, space and dispersal, are examined in the other parts of the project.
+
+11. **Permutation structure and spatial dependence.** The PERMANOVA and dispersion tests used unrestricted permutations. If plots have spatial dependence or a sampling structure that restricts exchangeability, unrestricted permutations may not fully reflect the sampling design. This should be considered alongside the spatial analysis carried out for the wider project.
+
+
+# 5. Constrained and spatial analysis
+Main responsibility: Viktoria Mikša
+
+**Q3. Environment versus space: is composition mostly environmental filtering or dispersal limitation?**
+H3: Environment (climate and disturbance) explains more of the variation in species composition than space alone, but similarity still decreases with geographic distance.
+Our test asks how much each process contributes.
+
+## 5.1 Data reload and check
+```{r}
+load("Data/clean/clean_data.RData", verbose = TRUE) #reloading the clean data as part 3 added columns to env
+
+# All tables have the plots in the same order
+stopifnot(identical(rownames(comm_macro), env$PlotID))
+
+# Check the data
+dim(comm_macro) # 96 398
+dim(env)  # 96  16
+```
+```{r}
+# Checking the variability of environmental variables.
+summary(env[, c("Rain", "DryMo", "Alt", "StrucIntegr")])
+# Checking how many different values appear in the variables.
+sapply(env[, c("Rain", "DryMo", "Alt", "StrucIntegr")],
+       function(x) length(unique(x)))
+# Checking for missing values
+colSums(is.na(env[, c("Rain", "DryMo", "Alt", "StrucIntegr")]))
+# Look at the distribution of structural integrity.
+table(env$StrucIntegr)
+# Checking the species data
+#str(comm_macro)
+sum(is.na(comm_macro)) #no NA data
+```
+
+## 5.2. Distance matrices
+Composition: Bray-Curtis distance between plots.
+Climate: Euclidean distance between plots in scaled rainfall, dry-season length and altitude.
+Disturbance: difference in structural integrity class (1–3).
+Space: real distance in km between plot coordinates.
+```{r}
+comm_log <- log1p(comm_macro)   # log(x+1) as in class, downweights very common species
+Dv <- vegdist(comm_log, method = "bray") #Differences in species composition
+
+Dcl <- dist(scale(env[, c("Rain", "DryMo", "Alt")])) #Climate differences
+
+Ddis <- dist(env$StrucIntegr) #Differences in structural integrity
+
+Dxy <- as.dist(spDists(                       # Geographical distances
+  as.matrix(env[, c("LongDec", "LatDec")]),
+  longlat = TRUE 
+))
+# Let's look at the summaries of the distance matrices.
+summary(Dv)
+summary(Dcl)
+summary(Ddis)
+summary(Dxy)
+```
+
+## 5.3. Mantel tests
+### 5.3.1 Distance decay: composition vs. geographic distance
+```{r}
+plot(Dxy, Dv,
+     pch=16,
+     cex=0.4,
+     col=rgb(0,0,1,0.2),
+     xlab= "Geographic distance (km)",
+     ylab= "Bray-Curtis dissimilarity",
+     main= "Distance decay relationship")
+```
+
+There are differences in species composition of widely varying magnitudes between nearby habitats.
+Over greater distances, the difference in species composition is usually large.
+Pairs of habitats that are located very far apart but are similar in terms of species composition are rare.
+
+Our results are consistent with the dispersal limitation hypothesis.
+Dispersal limitation means that the dispersal capacity of species restricts their ability to reach suitable habitats.
+
+```{r}
+set.seed(1)
+mantel(Dv, Dxy, method = "pearson",
+       permutations = 999)
+```
+r = 0.3011 => The greater the geographical distance between two sites, the greater, in general, is the difference in their species composition.
+p-value = 0.001 => In the permutation test, an association as strong as—or stronger than—the observed one was obtained very rarely with randomly permuted data.
+
+**Summary**
+
+Distance decay relationship: The Mantel test revealed a significant positive correlation between geographic distance and community dissimilarity (Mantel r = 0.3011, p = 0.001, 999 permutations). This indicates that plots located further apart tend to have more dissimilar species compositions.
+The distance-decay pattern suggests that spatial separation may contribute to differences in community composition, potentially through dispersal limitation. However, the relationship is not particularly strong, indicating that geographic distance alone does not explain all variation in species composition.
+
+### 5.3.2 Composition vs. climate and disturbance
+
+```{r}
+#Composition vs climate
+set.seed(1)
+mantel(Dv, Dcl, method = "pearson",
+       permutations = 999)
+# r = 0.499 => the strongest connection; Generally, there is also a greater difference in species composition between habitats with larger climatic differences.
+# p-value = 0.001
+
+#Composition vs disturbance
+set.seed(1)
+mantel(Dv, Ddis, method = "pearson",
+       permutations = 999)
+# r = 0.3364 => positive and statistically significant relationship; The species composition of habitats with varying structural integrity generally differs more. 
+# p-value = 0.001
+```
+**Summary**
+
+The Mantel test revealed a significant positive correlation between community dissimilarity and climatic dissimilarity (r = 0.499, p = 0.001, 999 permutations). This was the strongest correlation among the three tested relationships, suggesting that differences in climatic conditions are associated with differences in species composition.
+A significant positive correlation was also found between community dissimilarity and structural integrity differences (r = 0.3364, p = 0.001, 999 permutations). This indicates that plots with different levels of structural integrity tend to have more dissimilar species compositions.
+Both relationships were stronger than the correlation between community dissimilarity and geographic distance (r = 0.3011, p = 0.001).
+Overall, these results suggest that environmental differences, particularly climatic variation, are strongly associated with differences in community composition. However, the independent contributions of environmental and spatial factors require further analysis.
+
+### 5.3.3 Partial Mantel tests
+
+```{r}
+# Climate effect after removing the effects of space
+set.seed(1)
+mantel.partial(Dv,Dcl,Dxy)
+# r = 0.4222 => There is a strong positive correlation between the difference in climatic conditions and the difference in species composition, even when the effect of geographic distance is statistically controlled.
+
+# Space effect after removing the effect of climate
+set.seed(1)
+mantel.partial(Dv, Dxy,Dcl)
+# r = 0.07096 => statistically significant, but very weak; When the influence of climate is taken into account, there remains a small positive correlation between geographic distance and the difference in species composition.
+```
+**Summary**
+
+The relationship between climate and species composition remains strong even after accounting for spatial distance, whereas the spatial relationship becomes very weak after controlling for climate.
+
+### 5.3.4 Mantel correlogram
+A Mantel correlogram helps to investigate at which specific distance ranges the species composition of sample plots is more similar or more different than would be expected by chance.
+```{r}
+set.seed(1)
+m.c <- mantel.correlog(Dv, Dxy)
+plot(m.c)
+# Black squares represent statistically significant results.
+# White squares represent statistically non-significant results.
+# The red horizontal line represents the zero level.
+```
+
+**Summary**
+
+The Mantel correlogram showed that spatial autocorrelation varied with geographic distance between plots. At shorter distances (approximately 9 and 27 km), significant positive autocorrelation was observed, indicating that nearby plots had more similar species compositions than expected by chance. At intermediate distances (approximately 63 and 98 km), significant negative autocorrelation was detected, suggesting that plots within these distance classes had more dissimilar species compositions than expected. No significant spatial autocorrelation was found in the remaining distance classes.
+Overall, the results suggest that species composition is more similar among nearby plots, while this similarity decreases with increasing geographic distance.
+
+## 5.4. Constrained ordination (CCA)
+```{r}
+o.cca <- cca(comm_macro ~ Rain + DryMo + Alt + Disturbance, data = env)
+o.cca
+
+set.seed(1) 
+anova(o.cca) # all variables together
+anova(o.cca, by="margin")  # each variable after the others
+anova(o.cca, by= "axis") # each CCA axis
+
+# Share of the total variation explained by the constraints
+o.cca$CCA$tot.chi/o.cca$tot.chi # the model explains 16.9% of the total variation
+ 
+group_cols <- c("orange", "lightgreen", "darkgreen")
+plot(o.cca, type = "n")
+points(o.cca, "sites", pch=16, col=group_cols[env$ForestGroup])
+text(o.cca, "bp", col="blue")
+legend("bottomleft", legend=levels(env$ForestGroup),
+       col=group_cols, pch = 16)
+```
+
+**Summary**
+
+The CCA model showed that environmental variables (rainfall, dry-season length, altitude and disturbance) explained 16.9% of the variation in species composition. The overall model was statistically significant (F = 3.659, p = 0.001, 999 permutations).
+All four environmental variables had significant marginal effects on species composition (p = 0.001 for each variable). Rainfall (F = 3.233) and dry-season length (F = 3.255) showed the highest F-values among the one-degree-of-freedom variables. All five constrained CCA axes were statistically significant (p < 0.05), with the first axis showing the strongest effect (F = 7.726, p = 0.001).
+These results indicate that environmental conditions are significantly associated with differences in species composition, although most of the variation (83.1%) remains unexplained by the variables included in the model.
+
+The CCA ordination showed some separation between forest groups. Evergreen forests displayed the widest spread along the ordination axes, indicating considerable variation in species composition among these plots. Dry and moist deciduous forests were located relatively close to each other and showed substantial overlap, suggesting similarities in their species composition.
+The environmental vectors indicated different associations with the ordination axes. Rainfall was positively associated with CCA1 and CCA2, whereas dry-season length was associated mainly with the positive direction of CCA2 and negative direction of CCA1. Altitude was associated with positive CCA1 and negative CCA2.
+Overall, the ordination suggests that environmental gradients are associated with variation in species composition, although the separation between dry and moist deciduous forests is not pronounced.
+
+### 5.4.1 Environment after removing space
+```{r}
+space <- data.frame(lon=env$LongDec, lat=env$LatDec)
+space$x2 <- space$lon^2
+space$y2 <- space$lat^2
+space$xy <- space$lon*space$lat
+head(space)
+```
+
+### 5.4.2 CCA
+Are precipitation amount, the duration of the dry period, elevation above sea level, and disturbances related to species composition—even after accounting for the effect of spatial location in the model?
+```{r}
+o.cca.sp <- cca(comm_macro ~ Rain + DryMo + Alt + Disturbance +
+                Condition(lon + lat + x2 + y2 + xy),
+                data = cbind(env, space))
+o.cca.sp
+```
+When the spatial effect is not taken into account, environmental variables explain 16.89% (0.cca) of the variation. Once the spatial effect is controlled for, the proportion of variation explained independently by the environmental variables is 10.21% (o.cca.sp).
+This suggests that part of the relationship between the environment and species composition is linked to spatial location.
+
+```{r}
+set.seed(1)
+anova(o.cca.sp, by="margin")
+```
+All four environmental variables remain statistically significant even after accounting for spatial effects.
+
+**Summary**
+
+After accounting for spatial structure using geographic coordinates and their polynomial terms, all four environmental variables remained statistically significant. Rainfall (F = 2.570, p = 0.001), dry-season length (F = 1.838, p = 0.007), altitude (F = 2.464, p = 0.001) and disturbance (F = 2.164, p = 0.001) were significantly associated with species composition.
+The results suggest that environmental variables explain variation in species composition independently of the spatial structure included in the model. Although the explanatory contribution of the environmental variables decreased from 16.9% in the original CCA to 10.2% after accounting for space, all variables retained significant marginal effects.
+
+
+## 5.5. Variance partitioning: climate, disturbance and space
+
+This extends the variation partitioning in Section 4.10 by adding space as a third set of variables.
+
+```{r}
+climate <- env[, c("Rain", "DryMo", "Alt")]
+vp.o <- varpart(Dv, ~ Rain + DryMo + Alt, ~ Disturbance, space, data = env)
+vp.o
+# Adjusted R² of the individual fractions (in %)
+fr <- round(100 * vp.o$part$indfract$Adj.R.square, 1)
+# fr[1] climate only, fr[2] disturbance only, fr[3] space only,
+# fr[4] climate + disturbance, fr[5] disturbance + space, fr[6] climate + space,
+# fr[7] all three, fr[8] unexplained
+explained <- round(100 - fr[8], 1)
+```
+Variance partitioning showed that climate, disturbance and spatial structure together explained **`r explained`%** of the variation in species composition (adjusted R²), and **`r fr[8]`%** remained unexplained. The independent contributions were **`r fr[1]`%** for climate, **`r fr[2]`%** for disturbance and **`r fr[3]`%** for space.
+
+A large part of the explained variation was shared: climate and space shared **`r fr[6]`%**, climate and disturbance **`r fr[4]`%**, disturbance and space **`r fr[5]`%**, and all three groups together **`r fr[7]`%**. The large overlap between climate and space shows that the climatic gradient is itself spatially structured (rainfall decreases from the coast inland), so their effects cannot be fully separated.
+
+These results suggest that both environmental and spatial factors are associated with variation in species composition. However, the independent contribution of space does not necessarily indicate dispersal limitation, because spatial patterns may also reflect unmeasured environmental factors.
+
+
+```{r}
+plot(vp.o, bg=2:4,
+     Xnames= c("Climate", "Disturbance", "Space"))
+```
+The diagram shows the fractions from the table above: each circle is one group of variables, overlaps are shared fractions, and the residual is the unexplained variation.
+
+## 5.6. Optional Q3b: do adults and regeneration have similar composition?
+```{r}
+Dmicro <-vegdist (log1p(comm_micro), method="bray")
+plot(Dv, Dmicro, pch = 16, cex = 0.4, col = rgb(0, 0, 1, 0.2),
+     xlab = "Dissimilarity of trees (>= 10 cm gbh)",
+     ylab = "Dissimilarity of regeneration")
+```
+The graph shows a fairly clear positive correlation between the differences in species composition of adult trees and that of the regeneration.
+
+```{r}
+set.seed(1)
+mantel(Dv, Dmicro)
+```
+The Mantel test revealed a strong positive correlation between adult tree and regeneration community dissimilarities (r = 0.792, p = 0.001, 999 permutations). This indicates that plots with more dissimilar adult tree communities also tend to have more dissimilar regeneration communities. The strong correlation suggests that spatial variation in species composition is largely consistent between adult trees and regeneration.
+
+```{r}
+mantel.partial(Dv, Dmicro, Dxy)
+```
+The partial Mantel test showed that the positive correlation between adult tree and regeneration community dissimilarities remained strong after controlling for geographic distance (r = 0.7701, p = 0.001, 999 permutations). The correlation was only slightly weaker than the uncorrected Mantel correlation (r = 0.792), indicating that the similarity in compositional patterns between adult trees and regeneration is not primarily explained by geographic distance.
+
+
+**Summary of Q3 result**
+
+Both environment and space are associated with forest community composition. Together, climate, disturbance and space explain 37.9% of the variation (adjusted R²), and 62.1% remains unexplained.
+
+**H3 supported.** Environment explains more of the variation than space alone: climate and disturbance together explain 13.1% independently of space (climate 4.9%, disturbance 6.5%, shared 1.7%), whereas space alone explains 7.9%. At the same time, similarity decreases with geographic distance (Mantel r = 0.30,
+p = 0.001), and the climate effect remains after controlling for distance (partial Mantel r = 0.42).
+
+A large part of the variation (16.6%) is shared between climate and space, because the rainfall gradient runs from the coast inland. Environmental filtering and spatial processes therefore cannot be fully separated. The independent spatial fraction does not necessarily indicate dispersal limitation, as it may also reflect unmeasured, spatially structured environmental factors such as soil.
+
+
+# 6. References
+
+Anderson, M. J. 2006. Distance-based tests for homogeneity of multivariate dispersions. *Biometrics* 62:245-253. https://doi.org/10.1111/j.1541-0420.2005.00440.x
+
+De Cáceres, M., and P. Legendre. 2009. Associations between species and groups of sites: indices and statistical inference. *Ecology* 90:3566-3574.
+
+Ramesh, B. R., M. H. Swaminath, S. V. Patil, Dasappa, R. Pélissier, P. D. Venugopal, S. Aravajy, C. Elouard, and S. Ramalingam. 2010. Forest stand structure and composition in 96 sites along environmental gradients in the central Western Ghats of India. *Ecology* 91(10):3118.
+
+
+
+
+
+
+
+
