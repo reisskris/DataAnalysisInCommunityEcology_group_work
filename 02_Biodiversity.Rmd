@@ -5,61 +5,284 @@ date: "2026-11-17"
 output: html_document
 ---
 
-NB choose your hypotheses (maybe all is too much). Insturctions were: investigate patterns in biodiversity (e.g., species richness and
-other diversity indices) and their relationships with relevant environmental, spatial, or temporal variables, following your ecological questions <--- Delete this text later.
+# 2. Biodiversity
 
-```{r q1-packages, message=FALSE}
-library(vegan)    
-library(DarkDiv)
-```
+Main responsibility: Max Horst Walther
 
-**Q1. Biodiversity: what drives woody plant diversity across the gradients?**
- 
-Hypotheses:
+Q1. Biodiversity: what drives woody plant diversity across the gradients?
+
+## Research question and hypotheses
+
+The aim is to investigate which environmental factors are associated with woody plant diversity across the 96 macroplots in the central Western Ghats (Ramesh et al. 2010). The group-work plan identifies three hypotheses:
 
 1. Species richness and diversity increase with rainfall and decrease with a longer dry season.
 2. Disturbance lowers diversity and community completeness.
 3. Beta diversity differs between forest groups (dry deciduous, moist deciduous, evergreen).
 
-## 1. Load clean data
+## 2.1. Load data
 
-The raw files were checked and cleaned in `01_Data_Cleaning.Rmd`.
-We use the macroplot data (trees ≥ 10 cm gbh), because it has the most individuals per plot.
+Aim: load the cleaned data and check that the tables belong together. Why: the macroplot data (trees ≥ 10 cm gbh) has the most individuals per plot, so it is used as the community table for all biodiversity analyses.
 
-```{r q1-load-data}
+```{r}
+library(DarkDiv)# dark diversity, used for community completeness (hypothesis 2)
+library(vegan)#vegan package
+setwd("/Users/maxwalther/DataAnalysisInCommunityEcology_group_work")
 load("Data/clean/clean_data.RData", verbose = TRUE)
 
 # All tables have the plots in the same order
 stopifnot(identical(rownames(comm_macro), env$PlotID))
 
-dim(comm_macro) # 96 plots, 398 taxa
+dim(comm_macro)                    # plots x taxa
+sum(rowSums(comm_macro) == 0)      # plots without any tree (should be 0)
 ```
 
-## 2. Species richness
+The community matrix contains `r nrow(comm_macro)` plots and `r ncol(comm_macro)` taxa. The plot-order check confirms that the rows of the community matrix and the environmental table refer to the same plots, and there are no plots without trees.
 
-```{r q1-richness}
-n_ind    <- rowSums(comm_macro)      # number of trees per plot
-richness <- rowSums(comm_macro > 0)  # number of species per plot
+## 2.2. Hypothesis 1: rainfall and dry-season length
 
-summary(n_ind)
-summary(richness)
+Aim: test whether diversity increases with rainfall and decreases with a longer dry season. Why: rainfall and dry-season length are the main climatic gradients of the study area, and they are available for all plots.
 
-plot(sort(richness, decreasing = TRUE),
-     ylab = "Species richness per plot", xlab = "Plot rank")
-```
-## 3. Diversity indices
+### Predictors
 
-* Species richness: rare and dominant species count equally.
-* Shannon diversity: rare species contribute moderately.
-* Inverse Simpson diversity: more weight on dominant species.
+```{r}
+rain <- env$Rain    # rainfall
+dry  <- env$DryMo   # length of the dry season (months)
 
-```{r q1-indices}
-shannon           <- diversity(comm_macro, "shannon")
-inv_simpson       <- diversity(comm_macro, "invsimpson")
-effective_richness <- exp(shannon)              # Shannon as effective number of species
-evenness          <- shannon / log(richness)    # Shannon evenness (0-1)
-
-pairs(data.frame(richness, effective_richness, shannon, inv_simpson, evenness))
+cor(rain, dry)      # are the two predictors correlated?
+plot(rain, dry, xlab = "Rainfall", ylab = "Dry season (months)")
 ```
 
+Rainfall and dry-season length are only moderately negatively correlated (r = `r round(cor(rain, dry), 2)`), so both predictors can be used together in one model. Plots with more rain tend to have a somewhat shorter dry season.
 
+### Diversity measures
+
+```{r}
+richness   <- rowSums(comm_macro > 0)               # species richness per plot
+shannon    <- diversity(comm_macro, "shannon")      # Shannon diversity
+invsimpson <- diversity(comm_macro, "invsimpson")   # inverse Simpson diversity
+
+# The number of trees differs between plots, so richness is also rarefied
+summary(rowSums(comm_macro))
+rich.rare <- rarefy(comm_macro, sample = min(rowSums(comm_macro)))   # expected richness for the smallest number of individuals
+
+responses <- data.frame(richness, rich.rare, shannon, invsimpson)    # all diversity measures in one table
+```
+
+The number of trees per plot ranges from `r min(rowSums(comm_macro))` to `r max(rowSums(comm_macro))`. Observed richness depends on the number of sampled individuals, so richness was also rarefied to the smallest number of individuals (`r min(rowSums(comm_macro))` trees). This shows whether a rainfall effect remains when sampling effort is the same.
+
+### Choice of correlation method
+
+```{r}
+# Shapiro-Wilk test: p < 0.05 means a significant deviation from normality
+round(sapply(cbind(responses, rain, dry), function(x) shapiro.test(x)$p.value), 4)
+```
+
+Rainfall, dry-season length, richness, Shannon diversity and inverse Simpson diversity deviate significantly from a normal distribution. Only rarefied richness does not. Spearman rank correlation was therefore used for all diversity measures.
+
+### Correlations with rainfall and dry-season length
+
+```{r}
+res <- t(sapply(responses, function(y) {
+  a <- cor.test(y, rain, method = "spearman", exact = FALSE)   # Spearman correlation with rainfall
+  b <- cor.test(y, dry,  method = "spearman", exact = FALSE)   # Spearman correlation with the dry season
+  c(rho.rain = unname(a$estimate), p.rain = a$p.value,
+    rho.dry = unname(b$estimate), p.dry = b$p.value)
+}))
+round(res, 3)
+```
+
+All four diversity measures increase significantly with rainfall (rho = `r round(min(res[, "rho.rain"]), 2)` to `r round(max(res[, "rho.rain"]), 2)`, all p < 0.001). The correlation is strongest for species richness (rho = `r round(res["richness", "rho.rain"], 2)`). The relationship also holds for rarefied richness (rho = `r round(res["rich.rare", "rho.rain"], 2)`), so it is not only a sampling effect of more trees in wetter plots. None of the diversity measures is significantly related to the length of the dry season (rho = `r round(min(res[, "rho.dry"]), 2)` to `r round(max(res[, "rho.dry"]), 2)`, p = `r round(min(res[, "p.dry"]), 2)` to `r round(max(res[, "p.dry"]), 2)`).
+
+### Linear model
+
+```{r}
+model <- lm(richness ~ rain + dry)    # richness explained by rainfall and dry-season length
+summary(model)
+
+shapiro.test(resid(model))            # residuals should be normally distributed
+plot(fitted(model), resid(model), xlab = "Predicted richness", ylab = "Residuals")
+abline(h = 0, lty = 2, col = "red")
+```
+
+In the linear model, species richness increases significantly with rainfall (estimate = `r round(coef(model)["rain"], 4)` species per unit of rainfall, p < 0.001). The dry season has no significant effect when rainfall is accounted for (estimate = `r round(coef(model)["dry"], 2)`, p = `r round(summary(model)$coefficients["dry", "Pr(>|t|)"], 3)`). The model explains `r round(summary(model)$adj.r.squared * 100)`% of the variation in richness (adjusted R-squared). The residuals show no clear pattern, but they deviate from a normal distribution (Shapiro-Wilk p = `r signif(shapiro.test(resid(model))$p.value, 2)`), so the p-values of the model are approximate. The Spearman correlations, which do not require normality, give the same result.
+
+```{r, fig.width=10, fig.height=4}
+par(mfrow = c(1, 2))
+plot(rain, richness, xlab = "Rainfall", ylab = "Species richness")
+abline(lm(richness ~ rain), col = "darkred", lty = 2, lwd = 2)
+plot(dry, richness, xlab = "Dry season (months)", ylab = "Species richness")
+abline(lm(richness ~ dry), col = "darkred", lty = 2, lwd = 2)
+par(mfrow = c(1, 1))
+```
+
+Species richness increases clearly with rainfall, whereas the fitted line against the length of the dry season is flat and the points are widely scattered.
+
+## 2.3. Hypothesis 2: disturbance, diversity and community completeness
+
+Aim: test whether disturbance lowers diversity and community completeness. Why: disturbance can remove species and shift the community, and dark diversity allows to express how much of the local species pool is actually present.
+
+### Community completeness
+
+```{r}
+str(env$Disturbance)                        # disturbance is a factor
+table(env$Disturbance, useNA = "ifany")     # number of plots per disturbance level
+
+# Dark diversity: absent species that could occur in the plot (probability > 0.7, as in the course)
+dark         <- DarkDiv(comm_macro)$Dark
+dark.div     <- rowSums(dark > 0.7, na.rm = TRUE)
+species.pool <- richness + dark.div                  # species pool = observed richness + dark diversity
+completeness <- richness / species.pool * 100        # share of the species pool that is present (%)
+summary(completeness)
+
+responses2 <- data.frame(richness, rich.rare, shannon, invsimpson, completeness)
+```
+
+The disturbance levels contain `r paste(table(env$Disturbance), collapse = ", ")` plots (`r paste(levels(as.factor(env$Disturbance)), collapse = ", ")`). Community completeness is the share of the local species pool that is present in a plot. It ranges from `r round(min(completeness))`% to `r round(max(completeness))`% (median `r round(median(completeness))`%). Absent species were counted as dark diversity when their probability of belonging to the pool was above 0.7. This threshold is a choice, and completeness depends on it.
+
+### Diversity and completeness along the disturbance gradient
+
+```{r, fig.width=11, fig.height=4}
+disturb <- as.factor(env$Disturbance)
+
+par(mfrow = c(1, 3))
+boxplot(richness ~ disturb, col = 2:4, xlab = "Disturbance", ylab = "Species richness")
+boxplot(shannon ~ disturb, col = 2:4, xlab = "Disturbance", ylab = "Shannon diversity")
+boxplot(completeness ~ disturb, col = 2:4, xlab = "Disturbance", ylab = "Community completeness (%)")
+par(mfrow = c(1, 1))
+
+# Kruskal-Wallis test per response (non-parametric alternative, as in the course)
+round(sapply(responses2, function(y) kruskal.test(y ~ disturb)$p.value), 4)
+```
+
+<!-- CHECK after knitting: describe the direction of the boxplots and the Kruskal-Wallis p-values per response. -->
+
+The boxplots compare richness, Shannon diversity and community completeness among the three disturbance levels. The Kruskal-Wallis test was used because the diversity measures deviate from normality (see 3.2).
+
+### Disturbance and rainfall
+
+```{r}
+tapply(rain, env$Disturbance, mean)   # mean rainfall per disturbance level
+
+# Richness explained by rainfall and disturbance (levels coded 1, 2, 3 = slightly, moderately, highly)
+disturb.num <- as.numeric(disturb)
+model.d <- lm(richness ~ rain + disturb.num)
+summary(model.d)
+```
+
+The slightly disturbed plots receive much more rain (mean `r round(tapply(rain, env$Disturbance, mean)[1])` mm) than the moderately and highly disturbed plots (`r round(tapply(rain, env$Disturbance, mean)[2])` and `r round(tapply(rain, env$Disturbance, mean)[3])` mm), so disturbance and rainfall are partly confounded. A linear model with both predictors was therefore fitted. Species richness decreases by `r round(abs(coef(model.d)["disturb.num"]), 1)` species per disturbance level (p < 0.001), also when rainfall is included (rainfall estimate = `r round(coef(model.d)["rain"], 4)`, p < 0.001). The model explains `r round(summary(model.d)$adj.r.squared * 100)`% of the variation (adjusted R-squared), which is more than rainfall and dry-season length alone (`r round(summary(model)$adj.r.squared * 100)`%).
+
+## 2.4. Hypothesis 3: beta diversity among forest groups
+
+Aim: test whether beta diversity differs between the dry deciduous, moist deciduous and evergreen forest groups. Why: beta diversity describes how strongly the plots of a group differ in species composition. The groups have very different numbers of plots, so differences are tested with a permutation test and checked with equal sampling effort.
+
+### Alpha, beta and gamma diversity per group
+
+```{r}
+grp <- as.factor(env$ForestGroup)
+table(grp)                     # number of plots per forest group
+pa <- comm_macro > 0           # presence/absence table
+
+# Alpha (mean richness per plot), gamma (total richness of the group) and beta diversity (multiplicative and additive)
+beta.fun <- function(x) {
+  gamma <- sum(colSums(x) > 0)
+  alpha <- mean(rowSums(x))
+  c(gamma = gamma, alpha = alpha, beta.mult = gamma / alpha, beta.add = gamma - alpha)
+}
+beta.obs <- t(sapply(levels(grp), function(g) beta.fun(pa[grp == g, , drop = FALSE])))
+round(beta.obs, 2)
+```
+
+The forest groups contain `r paste(table(grp), collapse = ", ")` plots (`r paste(levels(grp), collapse = ", ")`). Multiplicative beta diversity (gamma divided by mean alpha) is `r paste(round(beta.obs[, "beta.mult"], 2), collapse = ", ")`, respectively.
+
+### Permutation test
+
+```{r}
+set.seed(123)
+
+# Observed difference between the highest and the lowest multiplicative beta diversity
+obs.stat <- diff(range(beta.obs[, "beta.mult"]))
+
+# Same difference when the group labels are shuffled (group sizes stay the same)
+rand.stat <- replicate(999, {
+  g.rand <- sample(grp)
+  b <- sapply(levels(grp), function(g) beta.fun(pa[g.rand == g, , drop = FALSE])[["beta.mult"]])
+  diff(range(b))
+})
+
+p.perm <- (sum(rand.stat >= obs.stat) + 1) / (999 + 1)   # permutation p-value
+p.perm
+
+hist(rand.stat, xlim = range(rand.stat, obs.stat), main = "", xlab = "Random difference in beta diversity")
+abline(v = obs.stat, col = "red", lwd = 3)
+```
+
+The observed difference in multiplicative beta diversity among the groups is `r round(obs.stat, 2)`. The permutation test with shuffled group labels gives p = `r round(p.perm, 3)`. The red line in the figure shows the observed difference compared with the random differences.
+
+<!-- CHECK after knitting: state whether the groups differ more than expected by chance (p < 0.05) and which group has the highest beta diversity. -->
+
+### Equal sampling effort and species accumulation
+
+```{r}
+# Beta diversity of random subsamples with the same number of plots in every group
+n.min <- min(table(grp))
+set.seed(123)
+beta.sub <- sapply(levels(grp), function(g) {
+  idx <- which(grp == g)
+  mean(replicate(999, beta.fun(pa[sample(idx, n.min), , drop = FALSE])[["beta.mult"]]))
+})
+round(beta.sub, 2)
+
+# Species accumulation curves per forest group
+plot(NA, xlim = c(1, max(table(grp))), ylim = c(0, ncol(comm_macro)),
+     xlab = "Number of plots", ylab = "Expected species richness")
+for (i in 1:nlevels(grp)) {
+  sa <- specaccum(comm_macro[grp == levels(grp)[i], ])
+  lines(sa$sites, sa$richness, col = i + 1, lwd = 2)
+}
+legend("bottomright", legend = levels(grp), col = 2:(nlevels(grp) + 1), lwd = 2, bty = "n")
+```
+
+Gamma diversity increases with the number of plots, so a group with many plots has a higher beta diversity only because it is larger. The comparison was therefore repeated with the same number of plots per group (`r n.min` plots, mean of 999 random subsamples). Multiplicative beta diversity is then `r paste(round(beta.sub, 2), collapse = ", ")` (`r paste(levels(grp), collapse = ", ")`). The species accumulation curves show how fast new species are found when plots are added to each group.
+
+<!-- CHECK after knitting: describe whether the ranking of the groups is the same with equal sampling effort and how the accumulation curves differ. -->
+
+### Community composition among forest groups
+
+```{r}
+comm.log <- log1p(comm_macro)           # log(x + 1) transformation, as in the course
+d <- vegdist(comm.log, "bray")          # Bray-Curtis dissimilarities between plots
+
+set.seed(123)
+adonis2(d ~ grp)                        # PERMANOVA: does composition differ between forest groups?
+
+set.seed(123)
+o.mds <- metaMDS(comm.log, distance = "bray", k = 2, trace = FALSE)   # NMDS with two axes
+o.mds$stress                            # 0.1 = great, 0.2 = satisfactory
+
+plot(o.mds$points, pch = 16, col = as.numeric(grp) + 1, asp = 1, xlab = "NMDS1", ylab = "NMDS2")
+ordihull(o.mds, grp, col = 2:(nlevels(grp) + 1))
+legend("topright", legend = levels(grp), col = 2:(nlevels(grp) + 1), pch = 16, bty = "n")
+```
+
+The NMDS has a stress of `r round(o.mds$stress, 3)`. The PERMANOVA and the dispersion tests for the three forest groups are described in more detail in Sections 4.10 and 4.11, so they are only shown here to relate beta diversity to the position of the groups in the ordination.
+
+<!-- CHECK after knitting: compare the PERMANOVA result (adonis2) and the NMDS hulls with the beta diversity ranking. Remove this block if it duplicates Section 4. -->
+
+## 2.5. Overall interpretation of Q1 results
+
+The first hypothesis is partly supported. Species richness, Shannon diversity, inverse Simpson diversity and rarefied richness increase with rainfall (Spearman rho = `r round(min(res[, "rho.rain"]), 2)` to `r round(max(res[, "rho.rain"]), 2)`), and richness increases by `r round(coef(model)["rain"] * 1000, 1)` species per 1000 units of rainfall in the linear model. A decrease with a longer dry season was not found (p = `r round(summary(model)$coefficients["dry", "Pr(>|t|)"], 3)`). Dry-season length varies little among the plots, so its effect is difficult to estimate. Rainfall and dry-season length together explain `r round(summary(model)$adj.r.squared * 100)`% of the variation in richness.
+
+The second hypothesis is supported for species richness. Richness decreases with disturbance when rainfall is taken into account (`r round(coef(model.d)["disturb.num"], 1)` species per disturbance level, p < 0.001). The data are observational, so this shows an association with disturbance and not that disturbance caused the decrease.
+
+<!-- CHECK after knitting: add one sentence on Shannon diversity and community completeness (Kruskal-Wallis p-values in 3.3) and one sentence on the third hypothesis (permutation test, beta diversity with equal sampling effort). -->
+
+## 2.6. Limitations
+
+- Correlated predictors. Rainfall and dry-season length are moderately correlated (r = `r round(cor(rain, dry), 2)`), and disturbance differs strongly in rainfall among its levels. The effects of climate and disturbance cannot be separated completely.
+- Dry-season length. It varies little among the plots, so its effect is probably underestimated compared with rainfall.
+- Unequal sample sizes. The forest groups contain `r paste(table(grp), collapse = ", ")` plots, so beta diversity is only comparable with equal sampling effort, and the small dry-deciduous group limits the strength of the comparison.
+- Rarefaction. The smallest plot has only `r min(rowSums(comm_macro))` trees, so rarefied richness uses only a small part of the information of larger plots.
+- Non-normal data. Most diversity measures and the residuals of the richness model deviate from normality, so p-values of the linear models are approximate and the Spearman results are used as the main evidence.
+- Community completeness. It depends on the probability threshold (0.7) for dark diversity and on species co-occurrence in the dataset.
+- Multiple tests. Several diversity measures were tested against the same predictors, but the main rainfall relationships are far below 0.001, so they are robust against a correction for multiple testing.
+- Observational data. The associations do not demonstrate ecological mechanisms.
