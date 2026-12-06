@@ -273,7 +273,6 @@ The NMDS has a stress of `r round(o.mds$stress, 3)`. The PERMANOVA and the dispe
 The first hypothesis is partly supported. Species richness, Shannon diversity, inverse Simpson diversity and rarefied richness increase with rainfall (Spearman rho = `r round(min(res[, "rho.rain"]), 2)` to `r round(max(res[, "rho.rain"]), 2)`), and richness increases by `r round(coef(model)["rain"] * 1000, 1)` species per 1000 units of rainfall in the linear model. A decrease with a longer dry season was not found (p = `r round(summary(model)$coefficients["dry", "Pr(>|t|)"], 3)`). Dry-season length varies little among the plots, so its effect is difficult to estimate. Rainfall and dry-season length together explain `r round(summary(model)$adj.r.squared * 100)`% of the variation in richness.
 
 The second hypothesis is supported for species richness. Richness decreases with disturbance when rainfall is taken into account (`r round(coef(model.d)["disturb.num"], 1)` species per disturbance level, p < 0.001). The data are observational, so this shows an association with disturbance and not that disturbance caused the decrease.
-
 <!-- CHECK after knitting: add one sentence on Shannon diversity and community completeness (Kruskal-Wallis p-values in 3.3) and one sentence on the third hypothesis (permutation test, beta diversity with equal sampling effort). -->
 
 ## 2.6. Limitations
