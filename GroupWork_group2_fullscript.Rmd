@@ -10,6 +10,8 @@ output:
     toc_depth: 3
 ---
 
+**Dataset.** The dataset (Ramesh et al. 2010) contains woody plants (trees and lianas) sampled in 1996–1997 in 96 one-hectare macroplots spread across about 22,000 km² of the central Western Ghats, Karnataka, India. All individuals with a girth at breast height (gbh) of at least 10 cm were identified and measured in the macroplots, and smaller individuals (> 1 m tall) in three microplots within each macroplot. 
+In total the data contain 446 species. For each plot, the site table gives coordinates, altitude, annual rainfall, dry-season length, forest type, soil, disturbance level and stand-structure variables. The plots cover a strong climatic gradient, from about 800 to more than 8000 mm of rain per year, running from wet evergreen forest near the coast to dry deciduous forest inland, and from slightly to highly disturbed forest.
 
 ```{r setup, include = FALSE}
 # Hide package messages and warnings in the knitted document
@@ -565,23 +567,141 @@ All tables list the plots in the same order (BSP1, BSP2, …).
 clean_overview <- data.frame(
   Object  = c("env", "macro_clean", "comm_macro", "comm_micro", "splist"),
   Content = c("Site table: coordinates, climate, forest type (dry to wet), forest group, disturbance, soil",
-              "Tree list (gbh ≥ 10 cm) with stem girths (0 = no stem), unidentified lianas removed",
-              "Adult trees (gbh ≥ 10 cm): individuals per plot and species",
+              "Tree list (gbh \u2265 10 cm) with stem girths (0 = no stem), unidentified lianas removed",
+              "Adult trees (gbh \u2265 10 cm): individuals per plot and species",
               "Regeneration (gbh < 10 cm, height > 1 m): individuals per plot and species",
               "Species list: name, family, habit, phenology, endemism"),
-  Size    = c(paste(nrow(env), "plots ×", ncol(env), "variables"),
-              paste(format(nrow(macro_clean), big.mark = ","), "trees ×", ncol(macro_clean), "columns"),
-              paste(nrow(comm_macro), "plots ×", ncol(comm_macro), "taxa"),
-              paste(nrow(comm_micro), "plots ×", ncol(comm_micro), "taxa"),
-              paste(nrow(splist), "taxa ×", ncol(splist), "columns"))
+  Size    = c(paste(nrow(env), "plots \u00d7", ncol(env), "variables"),
+              paste(format(nrow(macro_clean), big.mark = ","), "trees \u00d7", ncol(macro_clean), "columns"),
+              paste(nrow(comm_macro), "plots \u00d7", ncol(comm_macro), "taxa"),
+              paste(nrow(comm_micro), "plots \u00d7", ncol(comm_micro), "taxa"),
+              paste(nrow(splist), "taxa \u00d7", ncol(splist), "columns"))
 )
 
+# Table in the knitted HTML
 knitr::kable(clean_overview, col.names = c("Object", "Content", "Size")) %>%
   kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
                 full_width = FALSE, position = "left") %>%
   column_spec(1, bold = TRUE, monospace = TRUE)
+
+# Same table as an image for the presentation (slide colours)
+clean_png <- clean_overview
+clean_png$Content <- sapply(clean_png$Content,
+                            function(x) paste(strwrap(x, width = 50), collapse = "\n"))  # wrap long texts
+clean_theme <- ttheme_minimal(
+  core    = list(fg_params = list(hjust = 0, x = 0.03, fontsize = 13, col = "#4A5459"),
+                 bg_params = list(fill = c("#EEF0F1", "white"), col = NA)),
+  colhead = list(fg_params = list(hjust = 0, x = 0.03, fontsize = 14,
+                                  fontface = "bold", col = "white"),
+                 bg_params = list(fill = "#4A5459", col = NA))
+)
+clean_grob <- tableGrob(clean_png, rows = NULL, theme = clean_theme)
+clean_grob$widths <- unit(c(0.16, 0.54, 0.30), "npc")
+
+dir.create("Figures", showWarnings = FALSE)
+png("Figures/clean_data_table.png", width = 12, height = 5, units = "in", res = 300)
+grid.draw(clean_grob)
+invisible(dev.off())
 ```
 
+## 1.7 Dataset overview
+
+Summarise the sampling design and the cleaned data in one table for the presentation. All numbers are calculated from the clean tables.
+
+```{r dataset-overview}
+# Plots per forest group and per disturbance level
+n_group   <- table(env$ForestGroup)
+n_disturb <- table(env$Disturbance)
+
+# Overview table (Unicode escapes avoid garbled characters on Windows)
+dataset_table <- data.frame(
+  Item = c("Study area",
+           "Sampling period",
+           "Sites",
+           "Sampling design",
+           "Species (whole dataset)",
+           "Macroplots (gbh \u2265 10 cm)",
+           "Microplots (> 1 m tall, gbh < 10 cm)",
+           "Environmental variables",
+           "Rainfall",
+           "Dry-season length",
+           "Altitude",
+           "Forest groups (plots)",
+           "Disturbance (plots)"),
+  Value = c("Central Western Ghats, Karnataka, India (~22,000 km\u00b2)",
+            "1996\u20131997",
+            paste(nrow(env), "plots"),
+            "1 macroplot (1 ha) + 3 microplots (10 \u00d7 10 m) per site",
+            nrow(splist),
+            paste(format(nrow(macro_clean), big.mark = ","), "individuals,",
+                  ncol(comm_macro), "taxa"),
+            paste(format(sum(comm_micro), big.mark = ","), "individuals,",
+                  ncol(comm_micro), "taxa"),
+            "Rainfall, dry-season length, altitude, forest type, soil, disturbance, stand structure",
+            paste0(min(env$Rain), "\u2013", max(env$Rain), " mm/yr"),
+            paste0(min(env$DryMo), "\u2013", max(env$DryMo), " months"),
+            paste0(min(env$Alt), "\u2013", max(env$Alt), " m"),
+            paste0(names(n_group), " ", n_group, collapse = ", "),
+            paste0(names(n_disturb), " ", n_disturb, collapse = ", "))
+)
+
+# Table in the knitted HTML
+kable(dataset_table, col.names = c("", "")) %>%
+  kable_styling(bootstrap_options = c("striped", "condensed"), full_width = FALSE) %>%
+  column_spec(1, bold = TRUE)
+
+# Same table as an image for the presentation (slide colours)
+tab_theme <- ttheme_minimal(
+  core    = list(fg_params = list(hjust = 0, x = 0.03, fontsize = 13, col = "#4A5459"),
+                 bg_params = list(fill = c("#EEF0F1", "white"), col = NA)),
+  colhead = list(fg_params = list(hjust = 0, x = 0.03, fontsize = 14,
+                                  fontface = "bold", col = "white"),
+                 bg_params = list(fill = "#4A5459", col = NA))
+)
+tab_grob <- tableGrob(dataset_table, rows = NULL, cols = c("Dataset", ""),
+                      theme = tab_theme)
+tab_grob$widths <- unit(c(0.32, 0.68), "npc")   # first column narrower
+
+dir.create("Figures", showWarnings = FALSE)
+png("Figures/dataset_table.png", width = 11, height = 6, units = "in", res = 300)
+grid.draw(tab_grob)
+invisible(dev.off())
+```
+
+```{r data-errors-table}
+# Data errors found in the checks and how they are corrected in code (table for the presentation)
+# "\n" breaks long texts onto two lines in the image
+errors_table <- data.frame(
+  Problem = c("Six misspelled species codes\n(e.g. Ficudrpu, Artogoss; 91 trees)",
+              "Two of these codes (Lepideci, Neurmalb)\nremain in the unrevised microplot file",
+              "Two empty rows (97\u201398)\nat the end of the file",
+              "Species name\n\"Strychnos nuxNAvomica\""),
+  File = c("Macroplot_data.txt",
+           "Microplot_data.txt",
+           "Site_variables.txt",
+           "Species_list.txt"),
+  Correction = c("Use the revised file\nMacroplot_data_Rev.txt",
+                 "Recode to Lepidefi and Neurmala\n(same mapping as the revision)",
+                 "Remove rows without PlotID",
+                 "Correct to \"Strychnos nux-vomica\"")
+)
+
+# Image in the slide colours
+err_theme <- ttheme_minimal(
+  core    = list(fg_params = list(hjust = 0, x = 0.03, fontsize = 13, col = "#4A5459"),
+                 bg_params = list(fill = c("#EEF0F1", "white"), col = NA)),
+  colhead = list(fg_params = list(hjust = 0, x = 0.03, fontsize = 14,
+                                  fontface = "bold", col = "white"),
+                 bg_params = list(fill = "#4A5459", col = NA))
+)
+err_grob <- tableGrob(errors_table, rows = NULL, theme = err_theme)
+err_grob$widths <- unit(c(0.40, 0.22, 0.38), "npc")
+
+dir.create("Figures", showWarnings = FALSE)
+png("Figures/data_errors_table.png", width = 12, height = 4.5, units = "in", res = 300)
+grid.draw(err_grob)
+invisible(dev.off())
+```
 
 # 2. Map of the sampling plots
 Main responsibility: Kristel Reiss
@@ -651,9 +771,13 @@ p_main <- ggplot() +
   scale_fill_gradient(low = "tan", high = "#5C4033", name = "Elevation (m)") +
   #plots: second fill scale, each point with its own black outline
   new_scale_fill() +
-  geom_point(data = env, aes(x = LongDec, y = LatDec, fill = ForestType),
-             shape = 21, colour = "black", size = 4, stroke = 0.6) +
-  scale_fill_viridis_d(direction = -1, name = "Forest type\n(dry to wet)") +
+    geom_point(data = env, aes(x = LongDec, y = LatDec, fill = ForestType, shape = ForestGroup),
+             colour = "black", size = 4, stroke = 0.6) +
+  scale_fill_viridis_d(direction = -1, name = "Forest type\n(dry to wet)",
+                       guide = guide_legend(override.aes = list(shape = 21), order = 2)) +
+  scale_shape_manual(values = c("Dry deciduous" = 24, "Moist deciduous" = 22, "Evergreen" = 21),
+                     name = "Forest group",
+                     guide = guide_legend(override.aes = list(fill = "grey70"), order = 1)) +
   annotate("text", x = 74.2, y = 14.0, label = "Arabian Sea",
            fontface = "italic", colour = "grey40") +
   #north arrow
@@ -715,8 +839,8 @@ p_location
 map_all <- arrangeGrob(p_location, p_main, ncol = 2, widths = c(1, 2)) #putting location and map of India to one plot
 
 zoom_lines <- gList(
-  linesGrob(x = c(0.160, 0.429), y = c(0.446, 0.944), gp = gpar(col = "red", lwd = 2)),
-  linesGrob(x = c(0.160, 0.429), y = c(0.388, 0.076), gp = gpar(col = "red", lwd = 2))
+  linesGrob(x = c(0.161, 0.413), y = c(0.447, 0.944), gp = gpar(col = "red", lwd = 2)),
+  linesGrob(x = c(0.161, 0.413), y = c(0.390, 0.078), gp = gpar(col = "red", lwd = 2))
 )
 
 map_zoom <- grobTree(map_all, zoom_lines)   # maps + lines as one figure
@@ -727,8 +851,9 @@ grid.draw(map_zoom)
 Saving the map
 ```{r map-save}
 #save for the presentation (same size as fig.width / fig.height above)
-#ggsave("figures/01_map_plots.png", map_zoom, width = 12, height = 6, dpi = 320)
+ggsave("figures/01_map_plots.png", map_zoom, width = 12, height = 6, dpi = 320)
 ```
+
 
 # 3. Biodiversity
 Main responsibility: Max Horst Walther
@@ -977,17 +1102,6 @@ Woody plant diversity is associated mainly with rainfall and, secondly, with dis
 **H3 not supported.** Multiplicative beta diversity seems to increase from dry deciduous to evergreen forest (`r paste(round(beta.obs[, "beta.mult"], 2), collapse = ", ")`), but the difference is not significant (permutation test p = `r p.perm`). With the same number of plots per group, the order stays the same, but the values are much closer (`r paste(round(beta.sub, 2), collapse = ", ")`). The higher beta diversity of the evergreen group is therefore mainly a result of its larger number of plots.
 
 Slightly disturbed plots are also the wettest, so the effects of rainfall and disturbance cannot be separated completely. This matches Q2 (Section 4.12), where climate and disturbance share a large part of the explained variation in composition. The data are observational, so the results show associations and not causes.
-
-## 3.6. Limitations
-
-- Correlated predictors. Rainfall and dry-season length are moderately correlated (r = `r round(cor(rain, dry), 2)`), and disturbance differs strongly in rainfall among its levels. The effects of climate and disturbance cannot be separated completely.
-- Dry-season length. It varies little among the plots, so its effect is probably underestimated compared with rainfall.
-- Unequal sample sizes. The forest groups contain `r paste(table(grp), collapse = ", ")` plots, so beta diversity is only comparable with equal sampling effort, and the small dry-deciduous group limits the strength of the comparison.
-- Rarefaction. The smallest plot has only `r min(rowSums(comm_macro))` trees, so rarefied richness uses only a small part of the information of larger plots.
-- Non-normal data. Most diversity measures and the residuals of the richness model deviate from normality, so p-values of the linear models are approximate and the Spearman results are used as the main evidence.
-- Community completeness. It depends on the probability threshold (0.7) for dark diversity and on species co-occurrence in the dataset.
-- Multiple tests. Several diversity measures were tested against the same predictors, but the main rainfall relationships are far below 0.001, so they are robust against a correction for multiple testing.
-- Observational data. The associations do not demonstrate ecological mechanisms.
 
 # 4. Community composition
 Main responsibility: Auli Zingel
@@ -1654,31 +1768,6 @@ The second hypothesis (disturbance shifts plots towards deciduous and non-endemi
 
 The answer to the main question is therefore that **climate structures composition more than disturbance does, when space is not considered**. In the variation partitioning, climate alone explains **`r round(100 * adj_fr[1], 1)`%** of the variation and disturbance alone **`r round(100 * adj_fr[2], 1)`%**, and the two share **`r round(100 * adj_fr[3], 1)`%**; about **`r round(100 * adj_fr[4])`%** of the variation is not explained by either. Climate and disturbance are not independent in this dataset: disturbed plots are concentrated in the drier, deciduous forest types, so the shared part is large. When space is added (Section 5.5), much of the climate effect turns out to be spatially structured, and climate and disturbance explain similar amounts independently of space. The forest-group PERMANOVA is not used for the ranking, because forest groups are partly defined by the species that they are tested against, and its result is complicated by significant differences in dispersion.
 
-## 4.13. Limitations
-
-1. **Unequal sample sizes.** The broad forest groups contain 8 dry deciduous, 20 moist deciduous and 68 evergreen plots. The small dry-deciduous sample limits the strength of comparisons involving that group.
-
-2. **Confounding between forest type and disturbance.** Disturbance is not distributed evenly across forest groups. For example, 7 of the 8 dry-deciduous plots are highly disturbed, whereas 41 of the 68 evergreen plots are slightly disturbed. The large shared fraction in the variation partitioning reflects the same overlap. The trait comparisons were therefore restricted to the evergreen forest plots, and rainfall was included in the models, but disturbance still differs somewhat in rainfall within that group.
-
-3. **Unequal multivariate dispersion.** `betadisper` is significant for ForestGroup (p = 0.001), so its PERMANOVA result may partly reflect differences in dispersion rather than only differences in group centroids. Dispersion does not differ significantly among disturbance levels (p = 0.563).
-
-4. **Correlated environmental predictors.** Rainfall, dry-season length, altitude and forest type are likely to covary across the study gradient. Individual `envfit` R-squared values describe separate associations. The unique fractions of the variation partitioning depend on the variables that were chosen to represent climate and disturbance.
-
-5. **Species multiple testing.** Many species were tested with `envfit`. Benjamini-Hochberg correction was therefore applied, and only the adjusted results are used for inferential species-level interpretation. The indicator species permutation p-values were not corrected and are used descriptively. Even these associations describe relationships with the ordination or the clusters and do not demonstrate ecological mechanisms.
-
-6. **Exploratory cluster selection.** The dendrogram was divided into three clusters to compare with the three broad forest groups. This choice is useful for the planned comparison but was not established as the statistically optimal number of clusters. Cluster 3 contains only seven plots and should be interpreted cautiously.
-
-7. **Ordination display.** The NMDS was fitted in three dimensions, but most plots show only the first two axes. The two-dimensional figures are projections of the three-dimensional solution. Species vectors shown for the two-dimensional display refer to the first two NMDS axes.
-
-8. **Dry-season length.** Dry-season length varies little among the plots (four to seven months, mostly six), so its effect is difficult to estimate and probably underestimated compared with rainfall.
-
-9. **Trait shares.** The deciduous and endemic shares are calculated from the same community data as the ordination, so their relationship with composition is partly built in. The shares are bounded percentages, and the linear models are used as an approximate check next to the non-parametric tests.
-
-10. **Large unexplained variation.** Climate and disturbance together leave most of the variation in composition unexplained. Other factors, such as soil, space and dispersal, are examined in the other parts of the project.
-
-11. **Permutation structure and spatial dependence.** The PERMANOVA and dispersion tests used unrestricted permutations. If plots have spatial dependence or a sampling structure that restricts exchangeability, unrestricted permutations may not fully reflect the sampling design. This should be considered alongside the spatial analysis carried out for the wider project.
-
-
 # 5. Constrained and spatial analysis
 Main responsibility: Viktoria Mikša
 
@@ -1937,7 +2026,7 @@ mantel.partial(Dv, Dmicro, Dxy)
 The partial Mantel test showed that the positive correlation between adult tree and regeneration community dissimilarities remained strong after controlling for geographic distance (r = 0.7701, p = 0.001, 999 permutations). The correlation was only slightly weaker than the uncorrected Mantel correlation (r = 0.792), indicating that the similarity in compositional patterns between adult trees and regeneration is not primarily explained by geographic distance.
 
 
-**Summary of Q3 result**
+## 5.6 Overall interpretation of of Q3 result
 
 Both environment and space are associated with forest community composition. Together, climate, disturbance and space explain 37.9% of the variation (adjusted R²), and 62.1% remains unexplained.
 
@@ -1946,8 +2035,40 @@ p = 0.001), and the climate effect remains after controlling for distance (parti
 
 A large part of the variation (16.6%) is shared between climate and space, because the rainfall gradient runs from the coast inland. Environmental filtering and spatial processes therefore cannot be fully separated. The independent spatial fraction does not necessarily indicate dispersal limitation, as it may also reflect unmeasured, spatially structured environmental factors such as soil.
 
+## 6. Limitations
 
-# 6. References
+1. **Unequal sample sizes.** The broad forest groups contain `r paste(table(env$ForestGroup), collapse = ", ")` plots (dry deciduous, moist deciduous, evergreen). The small dry-deciduous sample limits the strength of comparisons involving that group, and beta diversity among the groups is only comparable with equal sampling effort.
+
+2. **Correlated climate predictors.** Rainfall, dry-season length, altitude and forest type covary across the study gradient; rainfall and dry-season length are moderately correlated (r = `r round(cor(env$Rain, env$DryMo), 2)`). Individual `envfit` R-squared values describe separate associations, and the unique fractions of the variation partitioning depend on the variables that were chosen to represent climate and disturbance.
+
+3. **Confounding between climate, forest type and disturbance.** Disturbance is not distributed evenly across forest groups or along the rainfall gradient. For example, 7 of the 8 dry-deciduous plots are highly disturbed, whereas 41 of the 68 evergreen plots are slightly disturbed, and the slightly disturbed plots receive much more rain than the others. The large shared fraction in the variation partitioning reflects the same overlap. Rainfall was therefore included in the models, and the trait comparisons were restricted to the evergreen forest plots, but the effects of climate and disturbance cannot be separated completely.
+
+4. **Dry-season length.** Dry-season length varies little among the plots (four to seven months, mostly six), so its effect is difficult to estimate and probably underestimated compared with rainfall.
+
+5. **Unequal multivariate dispersion.** `betadisper` is significant for ForestGroup (p = 0.001), so its PERMANOVA result may partly reflect differences in dispersion rather than only differences in group centroids. Dispersion does not differ significantly among disturbance levels (p = 0.563).
+
+6. **Non-normal data.** Most diversity measures, the trait shares and the residuals of the richness model deviate from normality or are bounded percentages, so p-values of the linear models are approximate. The linear models are used as a check next to the non-parametric tests (Spearman correlation, Kruskal-Wallis), which are the main evidence.
+
+7. **Rarefaction.** The smallest plot has only `r min(rowSums(comm_macro))` trees, so rarefied richness uses only a small part of the information of larger plots.
+
+8. **Community completeness.** It depends on the probability threshold (0.7) for dark diversity and on species co-occurrence in the dataset.
+
+9. **Trait shares.** The deciduous and endemic shares are calculated from the same community data as the ordination, so their relationship with composition is partly built in.
+
+10. **Multiple testing.** Several diversity measures were tested against the same predictors, but the main rainfall relationships are far below 0.001, so they are robust against a correction for multiple testing. Many species were tested with `envfit`, so Benjamini-Hochberg correction was applied and only the adjusted results are used for inferential species-level interpretation. The indicator species permutation p-values were not corrected and are used descriptively.
+
+11. **Exploratory cluster selection.** The dendrogram was divided into three clusters to compare with the three broad forest groups. This choice is useful for the planned comparison but was not established as the statistically optimal number of clusters. Cluster 3 contains only seven plots and should be interpreted cautiously.
+
+12. **Ordination display.** The NMDS was fitted in three dimensions, but most plots show only the first two axes. The two-dimensional figures are projections of the three-dimensional solution. Species vectors shown for the two-dimensional display refer to the first two NMDS axes.
+
+13. **Space and spatial dependence.** The PERMANOVA and dispersion tests used unrestricted permutations, which may not fully reflect the sampling design if nearby plots are spatially dependent. The size of the spatial fraction in the variation partitioning depends on how space is represented in the model, and the independent spatial fraction may reflect unmeasured, spatially structured factors rather than dispersal limitation.
+
+14. **Large unexplained variation.** About 60% of the variation in composition remains unexplained even when climate, disturbance and space are combined. Other factors, such as soil properties, topography, land-use history and chance, may contribute.
+
+15. **Observational data.** The data come from a single survey (1996–1997). All results, including the species-level and indicator associations, show relationships and do not demonstrate ecological mechanisms or causes.
+
+
+# 7. References
 
 Anderson, M. J. 2006. Distance-based tests for homogeneity of multivariate dispersions. *Biometrics* 62:245-253. https://doi.org/10.1111/j.1541-0420.2005.00440.x
 
