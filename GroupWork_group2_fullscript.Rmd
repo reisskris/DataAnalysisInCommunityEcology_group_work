@@ -10,8 +10,25 @@ output:
     toc_depth: 3
 ---
 
+The groupe works aim was to assess how climate, disturbance and space shape woody plant diversity and community composition along the rainfall gradient of the central Western Ghats, India.
+
+**Methods**  Diversity indices and rarefied richness were related to rainfall, dry-season length and disturbance with Spearman correlation, Kruskal-Wallis tests and linear models. Community completeness was estimated with dark diversity, and beta diversity among forest groups was compared with a permutation test at equal sampling effort. Community composition was analysed with DCA, NMDS, envfit, cluster analysis, PERMANOVA and variation partitioning, and the roles of environment and space with Mantel tests, partial Mantel tests and variation partitioning.
+
 **Dataset.** The dataset (Ramesh et al. 2010) contains woody plants (trees and lianas) sampled in 1996–1997 in 96 one-hectare macroplots spread across about 22,000 km² of the central Western Ghats, Karnataka, India. All individuals with a girth at breast height (gbh) of at least 10 cm were identified and measured in the macroplots, and smaller individuals (> 1 m tall) in three microplots within each macroplot. 
 In total the data contain 446 species. For each plot, the site table gives coordinates, altitude, annual rainfall, dry-season length, forest type, soil, disturbance level and stand-structure variables. The plots cover a strong climatic gradient, from about 800 to more than 8000 mm of rain per year, running from wet evergreen forest near the coast to dry deciduous forest inland, and from slightly to highly disturbed forest.
+
+**Structure and responsibilities.**
+
+| Part | Content | Main responsibility |
+|---|---|---|
+| 1–2 | Data checks, cleaning and map | Kristel Reiss |
+| 3 | Biodiversity (Q1) | Max Horst Walther |
+| 4 | Community composition (Q2) | Auli Zingel |
+| 5 | Constrained and spatial analysis (Q3) | Viktoria Mikša |
+| 6 | Limitations| all members |
+| 7 | Synthesis, merging and editing of the script | Kristel Reiss |
+
+All analyses use the cleaned data saved in Section 1.6, so every part starts from the same tables.
 
 ```{r setup, include = FALSE}
 # Hide package messages and warnings in the knitted document
@@ -144,7 +161,7 @@ setdiff(unique(macro$PlotID), sites$PlotID)
 setdiff(sites$PlotID, unique(macro$PlotID))
 ```
 we can see that every plot in the macroplot data exists in the site table.
-The second shows that Site_variables.txt has a row whose PlotID is an empty string "". Let’s look at that row before deciding what to do with it:
+The second shows that Site_variables.txt has a row whose PlotID is an empty string "". Looking at that row before deciding what to do.
 
 ```{r}
 #How many rows does the site table have? (expected 96)
@@ -235,7 +252,7 @@ macro %>% arrange(desc(TreeGirth1)) %>% head(5) #looking at the max top5 values
 ```
 All girth values follow the rules in the metadata: no missing values, all main stems ≥ 10 cm gbh, extra stems either 0 (no stem) or ≥ 10 cm and listed in decreasing order. 
 Girth ranges from 10 to 1048 cm (median 28 cm). 
-The largest trees, a Ficus virens with 3.3 m diameter (BSP36) and three Dysoxylum malabaricum of 2.4–2.7 m diameter (BSP104), are plausible for strangler figs and old-growth wet evergreen forest, so no girth values were changed.
+The largest trees, a Ficus virens with 3.3 m diameter (BSP36) and three Dysoxylum malabaricum of 2.4–2.7 m diameter (BSP104), are plausible for strangler figs and old-growth wet evergreen forest.
 
 ## 1.2 Microplot data
 ```{r}
@@ -606,7 +623,7 @@ invisible(dev.off())
 
 ## 1.7 Dataset overview
 
-Summarise the sampling design and the cleaned data in one table for the presentation. All numbers are calculated from the clean tables.
+Overview tables for the presentation.
 
 ```{r dataset-overview}
 # Plots per forest group and per disturbance level
@@ -2005,27 +2022,6 @@ plot(vp.o, bg=2:4,
 ```
 The diagram shows the fractions from the table above: each circle is one group of variables, overlaps are shared fractions, and the residual is the unexplained variation.
 
-## 5.6. Optional Q3b: do adults and regeneration have similar composition?
-```{r}
-Dmicro <-vegdist (log1p(comm_micro), method="bray")
-plot(Dv, Dmicro, pch = 16, cex = 0.4, col = rgb(0, 0, 1, 0.2),
-     xlab = "Dissimilarity of trees (>= 10 cm gbh)",
-     ylab = "Dissimilarity of regeneration")
-```
-The graph shows a fairly clear positive correlation between the differences in species composition of adult trees and that of the regeneration.
-
-```{r}
-set.seed(1)
-mantel(Dv, Dmicro)
-```
-The Mantel test revealed a strong positive correlation between adult tree and regeneration community dissimilarities (r = 0.792, p = 0.001, 999 permutations). This indicates that plots with more dissimilar adult tree communities also tend to have more dissimilar regeneration communities. The strong correlation suggests that spatial variation in species composition is largely consistent between adult trees and regeneration.
-
-```{r}
-mantel.partial(Dv, Dmicro, Dxy)
-```
-The partial Mantel test showed that the positive correlation between adult tree and regeneration community dissimilarities remained strong after controlling for geographic distance (r = 0.7701, p = 0.001, 999 permutations). The correlation was only slightly weaker than the uncorrected Mantel correlation (r = 0.792), indicating that the similarity in compositional patterns between adult trees and regeneration is not primarily explained by geographic distance.
-
-
 ## 5.6 Overall interpretation of of Q3 result
 
 Both environment and space are associated with forest community composition. Together, climate, disturbance and space explain 37.9% of the variation (adjusted R²), and 62.1% remains unexplained.
@@ -2035,7 +2031,12 @@ p = 0.001), and the climate effect remains after controlling for distance (parti
 
 A large part of the variation (16.6%) is shared between climate and space, because the rainfall gradient runs from the coast inland. Environmental filtering and spatial processes therefore cannot be fully separated. The independent spatial fraction does not necessarily indicate dispersal limitation, as it may also reflect unmeasured, spatially structured environmental factors such as soil.
 
-## 6. Limitations
+# 6. Discussion and conclusion
+
+Our results agree with several earlier studies in the Western Ghats. The increase of diversity with rainfall partly matches Davidar et al. (2005), who found that tree diversity increases as seasonality decreases. We found no effect of dry-season length, but most of our plots have the same six-month dry season, so this gradient is too short to test well. Davidar et al. (2007) concluded that climate, especially seasonality, is the main driver of species turnover among Western Ghats forests. This agrees with the strong climatic turnover in our ordinations and in the cluster analysis, where we found one deciduous cluster in the drier plots and two evergreen clusters in the wetter plots.
+In conclusion, woody plant diversity and composition in the central Western Ghats follow mainly the rainfall gradient from the coast inland, with disturbance as a secondary, independent factor that lowers diversity and shifts communities towards deciduous, non-endemic species.
+
+# 7. Limitations
 
 1. **Unequal sample sizes.** The broad forest groups contain `r paste(table(env$ForestGroup), collapse = ", ")` plots (dry deciduous, moist deciduous, evergreen). The small dry-deciduous sample limits the strength of comparisons involving that group, and beta diversity among the groups is only comparable with equal sampling effort.
 
@@ -2068,11 +2069,15 @@ A large part of the variation (16.6%) is shared between climate and space, becau
 15. **Observational data.** The data come from a single survey (1996–1997). All results, including the species-level and indicator associations, show relationships and do not demonstrate ecological mechanisms or causes.
 
 
-# 7. References
+# 8. References
 
 Anderson, M. J. 2006. Distance-based tests for homogeneity of multivariate dispersions. *Biometrics* 62:245-253. https://doi.org/10.1111/j.1541-0420.2005.00440.x
 
 De Cáceres, M., and P. Legendre. 2009. Associations between species and groups of sites: indices and statistical inference. *Ecology* 90:3566-3574.
+
+Davidar, P., Puyravaud, J. P., & Leigh Jr, E. G. (2005). Changes in rain forest tree diversity, dominance and rarity across a seasonality gradient in the Western Ghats, India. *Journal of Biogeograph*y, 32(3), 493-501.
+
+Davidar, P., Rajagopal, B., Mohandass, D., Puyravaud, J. P., Condit, R., Wright, S. J., & Leigh Jr, E. G. (2007). The effect of climatic gradients, topographic variation and species traits on the beta diversity of rain forest trees. *Global Ecology and Biogeography*, 16(4), 510-518.
 
 Ramesh, B. R., M. H. Swaminath, S. V. Patil, Dasappa, R. Pélissier, P. D. Venugopal, S. Aravajy, C. Elouard, and S. Ramalingam. 2010. Forest stand structure and composition in 96 sites along environmental gradients in the central Western Ghats of India. *Ecology* 91(10):3118.
 
